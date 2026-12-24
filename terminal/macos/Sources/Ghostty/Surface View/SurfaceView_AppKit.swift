@@ -41,6 +41,9 @@ extension Ghostty {
         // The currently active key sequence. The sequence is not active if this is empty.
         @Published var keySequence: [KeyboardShortcut] = []
 
+        // GLANCE: this terminal's own browser (BrowserColumn), which goes where the terminal goes.
+        lazy var browser = BrowserColumnModel(terminal: self)
+
         // The current search state. When non-nil, the search overlay should be shown.
         override var searchState: SearchState? {
             didSet {
@@ -1621,14 +1624,27 @@ extension Ghostty {
             // in a row without storing it all.
             var item: NSMenuItem
 
-            // Glance: the link under the pointer, a file link as its path.
+            // Glance: the link under the pointer, a file link as its path. A web address opens in either browser.
             if let link = linkUnderPointer {
+                if case .allow(let url) = UntrustedURL(link).decision,
+                   let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
+                    if StudioFeatures.shared.isOn(.browser) {
+                        item = menu.addItem(withTitle: "Open in Glance Browser",
+                                            action: #selector(openLinkInGlanceBrowser(_:)), keyEquivalent: "")
+                        item.representedObject = url
+                        item.setImageIfDesired(systemSymbolName: "globe")
+                    }
+                    item = menu.addItem(withTitle: "Open in Default Browser",
+                                        action: #selector(openLinkInDefaultBrowser(_:)), keyEquivalent: "")
+                    item.representedObject = url
+                    item.setImageIfDesired(systemSymbolName: "arrow.up.forward.app")
+                }
                 let path = URL(string: link).flatMap { $0.isFileURL ? $0.path(percentEncoded: false) : nil }
                 item = menu.addItem(withTitle: path == nil ? "Copy Link" : "Copy Path",
                                     action: #selector(copyLink(_:)), keyEquivalent: "")
                 item.representedObject = path ?? link
                 item.setImageIfDesired(systemSymbolName: "link")
-                // GLANCE: a web link can open in this tab's browser column.
+                // GLANCE: a web link can open in this terminal's browser.
                 if path == nil, let url = URL(string: link), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
                    BrowserColumn.isEnabled, window?.windowController is BaseTerminalController {
                     item = menu.addItem(withTitle: "Open in Browser Column", action: #selector(openInBrowserColumn(_:)),
@@ -1682,6 +1698,19 @@ extension Ghostty {
             return link.isEmpty ? nil : link
         }
 
+        /// Glance: a dev server's page goes to the tab already on it; any other address gets a new tab.
+        @objc private func openLinkInGlanceBrowser(_ sender: NSMenuItem) {
+            guard let url = sender.representedObject as? URL else { return }
+            if !DevServerTabs.open(url.absoluteString, from: window) {
+                BrowserTabController.open(url: url, from: window)
+            }
+        }
+
+        @objc private func openLinkInDefaultBrowser(_ sender: NSMenuItem) {
+            guard let url = sender.representedObject as? URL else { return }
+            NSWorkspace.shared.open(url)
+        }
+
         @objc private func copyLink(_ sender: NSMenuItem) {
             guard let link = sender.representedObject as? String else { return }
             NSPasteboard.general.clearContents()
@@ -1690,9 +1719,8 @@ extension Ghostty {
 
         // GLANCE: the link menu's Open in Browser Column.
         @objc private func openInBrowserColumn(_ sender: NSMenuItem) {
-            guard let url = sender.representedObject as? URL,
-                  let controller = window?.windowController as? BaseTerminalController else { return }
-            BrowserColumn.open(url, in: controller)
+            guard let url = sender.representedObject as? URL else { return }
+            BrowserColumn.open(url, from: self)
         }
 
         @IBAction func copy(_ sender: Any?) {
@@ -1884,8 +1912,7 @@ extension Ghostty {
             let id = notification.request.identifier
             guard self.notificationIdentifiers.remove(id) != nil else { return }
             if focus {
-                self.window?.makeKeyAndOrderFront(self)
-                Ghostty.moveFocus(to: self)
+                NoticeRouter.focus(self) // GLANCE: a split that isn't drawn has no window.
             }
         }
 

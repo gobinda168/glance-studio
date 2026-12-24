@@ -22,6 +22,7 @@ import Testing
     r.verdict = ProofVerdict(verdict: .merge, reasons: ["done"], at: Date())
     #expect(ProofReview.pill(r, setup: ProofSetup(), facts: none) == .ready)
     #expect(ProofReview.pill(r, setup: nil, facts: none) == .inProgress)
+    #expect(ProofPill.inProgress.label == "Partly tested", "the chip is about proof, not whether Claude is running")
     // The other answers do not need one.
     #expect(ProofReview.pill(r, setup: nil, facts: ProofFacts(prMerged: true)) == .merged)
     #expect(ProofReview.pill(r, setup: nil, facts: ProofFacts(prChecksFailing: true)) == .needsWork)

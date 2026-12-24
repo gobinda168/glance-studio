@@ -21,9 +21,17 @@ final class StudioFeatures: ObservableObject {
         isDevelopment = development
         enabled = Feature.enabled(development: development, choices: Self.savedChoices())
         Prefs.summariesOn = enabled.contains(.summaries)
+        Prefs.shortRepliesOn = enabled.contains(.commandCenter)
     }
 
     func isOn(_ feature: Feature) -> Bool { enabled.contains(feature) }
+
+    /// The Command board holds tasks: `Feature.tasks`, which is nothing without Command Center.
+    var tasksOn: Bool { Self.tasksOn(in: enabled) }
+    static func tasksOn(in enabled: Set<Feature>) -> Bool { enabled.contains(.tasks) && enabled.contains(.commandCenter) }
+
+    /// The Needs you panel (and the pet): on the tasks board's lanes and Needs You's prompts.
+    var petOn: Bool { tasksOn && enabled.contains(.pet) && enabled.contains(.needsYou) }
 
     /// The Develop menu's switch, saved and applied at once: a side bar whose feature goes off gives way to Terminal's,
     /// the Browser switched on starts its Slack workspaces and Atlassian sites (switched off, they run until Studio quits), Journal and Usage
@@ -36,6 +44,7 @@ final class StudioFeatures: ObservableObject {
         Self.defaults.set(saved, forKey: Self.choicesKey)
         enabled = Feature.enabled(development: isDevelopment, choices: Self.savedChoices())
         Prefs.summariesOn = isOn(.summaries)
+        Prefs.shortRepliesOn = isOn(.commandCenter)
         SidebarModeModel.shared.featuresChanged()
         if feature == .worktrees || feature == .commandCenter { WorktreeTracking.sync() }
         if feature == .browser && isOn(.browser) { BrowserApps.shared.start() }
@@ -62,7 +71,10 @@ final class StudioFeatures: ObservableObject {
         // Command Center's session windows: on starts listening and tells the wrappers; off only stops telling them,
         // because dropping a connection would close windows a session is using.
         if feature == .commandCenter { AgentBrowserSessions.shared.start() }
+        if feature == .tasks || feature == .commandCenter { TaskSessions.shared.sync() }
+        if [.pet, .tasks, .commandCenter, .needsYou].contains(feature) { NeedsYouPanel.shared.sync() }
         if feature == .needsYou { isOn(.needsYou) ? NeedsYouStudio.shared.start() : NeedsYouStudio.shared.stop() }
+        if [.pet, .tasks, .commandCenter, .needsYou].contains(feature) { PetOrb.shared.sync() }
     }
 
     private static func savedChoices() -> [Feature: Bool] {

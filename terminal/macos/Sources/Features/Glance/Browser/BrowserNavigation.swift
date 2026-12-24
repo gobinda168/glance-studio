@@ -44,12 +44,14 @@ final class BrowserNavigation: NSObject, WKNavigationDelegate, WKUIDelegate, WKD
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         page?.committed()
+        if #available(macOS 15.4, *), let page { BrowserExtensions.shared.changed(page) }
         if let url = webView.url { BrowserData.recordVisit(url) }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         if let url = webView.url, let title = webView.title, !title.isEmpty { BrowserData.recordTitle(title, for: url) }
         Favicons.shared.read(from: webView)
+        if #available(macOS 15.4, *), let page { BrowserExtensions.shared.changed(page) }
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {

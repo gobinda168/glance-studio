@@ -12,7 +12,7 @@ import readline from "node:readline";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import net from "node:net";
-import { askToQuit, lightpandaAsset } from "./agent-browser.mjs";
+import { askToQuit, ensurePlaywright, GLANCE_PINS, lightpandaAsset } from "./agent-browser.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const home = process.env.GLANCE_AGENT_BROWSER_TEST_HOME ?? path.join(os.homedir(), "Library/Caches/glance-agent-browser-test");
@@ -199,6 +199,33 @@ test("broker: stop on a Chromium that stopped answering still ends it, within th
   } finally {
     broker.send("quit");
     await new Promise((r) => broker.child.once("exit", r));
+  }
+});
+
+test("ensurePlaywright: a Chromium cleared from the caches folder is downloaded again, though the marker says it's there", async () => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "glance-ab-"));
+  try {
+    // A stand-in playwright-core whose "install" writes the browser: no network, and npm must not be needed.
+    const core = path.join(folder, "node_modules/playwright-core");
+    const chromium = path.join(folder, "caches/chromium");
+    fs.mkdirSync(core, { recursive: true });
+    fs.writeFileSync(path.join(folder, "package.json"), "{}");
+    fs.writeFileSync(path.join(core, "package.json"), JSON.stringify({ version: GLANCE_PINS.playwrightCore }));
+    fs.writeFileSync(path.join(core, "index.js"), `exports.chromium = { executablePath: () => ${JSON.stringify(chromium)} };`);
+    fs.writeFileSync(
+      path.join(core, "cli.js"),
+      `const fs = require("fs"); fs.mkdirSync(${JSON.stringify(path.dirname(chromium))}, { recursive: true }); fs.appendFileSync(${JSON.stringify(chromium)}, "x");`,
+    );
+    fs.writeFileSync(path.join(folder, ".chromium-window-ok"), GLANCE_PINS.playwrightCore);
+
+    await ensurePlaywright(folder, GLANCE_PINS.playwrightCore);
+    assert.equal(fs.existsSync(chromium) && fs.readFileSync(chromium, "utf8"), "x");
+    assert.ok(fs.existsSync(core), "the packages were kept");
+
+    await ensurePlaywright(folder, GLANCE_PINS.playwrightCore);
+    assert.equal(fs.readFileSync(chromium, "utf8"), "x", "installed once: it's there now");
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
   }
 });
 

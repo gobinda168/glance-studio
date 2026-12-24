@@ -77,7 +77,7 @@ struct SurfaceProgressBar: View {
 /// Bouncing progress bar for indeterminate states
 private struct BouncingProgressBar: View {
     let color: Color
-    @State private var position: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private let barWidthRatio: CGFloat = 0.25
 
@@ -87,25 +87,15 @@ private struct BouncingProgressBar: View {
                 Rectangle()
                     .fill(color.opacity(0.3))
 
-                Rectangle()
-                    .fill(color)
-                    .frame(
-                        width: geometry.size.width * barWidthRatio,
-                        height: geometry.size.height
-                    )
-                    .offset(x: position * (geometry.size.width * (1 - barWidthRatio)))
+                // Held still, a quarter of the bar would read as 25% done: then it fills it.
+                Looping(loop: .slide(by: geometry.size.width * (1 - barWidthRatio)), period: 2.4) {
+                    Rectangle().fill(color)
+                }
+                .frame(
+                    width: geometry.size.width * (reduceMotion ? 1 : barWidthRatio),
+                    height: geometry.size.height
+                )
             }
-        }
-        .onAppear {
-            withAnimation(
-                .easeInOut(duration: 1.2)
-                .repeatForever(autoreverses: true)
-            ) {
-                position = 1
-            }
-        }
-        .onDisappear {
-            position = 0
         }
     }
 }

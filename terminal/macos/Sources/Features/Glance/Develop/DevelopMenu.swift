@@ -55,9 +55,9 @@ final class DevelopMenu: NSObject, NSMenuItemValidation {
         StudioFeatures.shared.set(feature, on: !StudioFeatures.shared.isOn(feature))
     }
 
-    /// A made-up Slack message as a nudge card, and in the inbox (Notifications on only).
+    /// A made-up Slack message as a card, and in the inbox (Notifications on only).
     @objc private func showTestNotice() {
-        NudgeStack.shared.showTest()
+        NoticeCards.shared.showTest()
     }
 
     /// The morning card now: a fetch and a rank, as at the user's morning time (Tickets on only).

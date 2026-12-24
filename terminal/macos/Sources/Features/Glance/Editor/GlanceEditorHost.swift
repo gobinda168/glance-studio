@@ -30,7 +30,7 @@ enum GlanceEditorHost {
             if !FilePreview.opensInEditor(absolute) { return QuickLookPreview.shared.show(absolute) }
             let root = ProjectRoot.find(from: (absolute as NSString).deletingLastPathComponent)
             guard let relative = PathLinks.relative(absolute, inRoot: root) else { continue }
-            let controller = EditorTabs.forLink(root: root, from: window)
+            let controller = EditorTabs.open(root: root, from: window)
             controller?.openFile(relative, line: link.line, column: link.column)
             return controller != nil
         }

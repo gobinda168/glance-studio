@@ -73,7 +73,7 @@ enum HomeTabs {
         if let terminal = terminal(near: window) {
             TabSidebarModel.shared.newTab(near: terminal.window)
         } else {
-            EditorBridgeActions.openTerminalTab(cwd: NSHomeDirectory(), near: window)
+            TabSidebarModel.openTerminalTab(cwd: NSHomeDirectory(), near: window)
         }
     }
 
@@ -84,8 +84,8 @@ enum HomeTabs {
             return false
         }
         switch target {
-        case .terminal: EditorBridgeActions.openTerminalTab(cwd: path, near: window)
-        case .editor: EditorTabs.open(EditorTabs.preferredKind, root: ProjectRoot.find(from: path), from: window)
+        case .terminal: TabSidebarModel.openTerminalTab(cwd: path, near: window)
+        case .editor: EditorTabs.open(root: ProjectRoot.find(from: path), from: window)
         }
         recordProject(from: path)
         return true

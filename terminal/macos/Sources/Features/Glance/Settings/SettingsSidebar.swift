@@ -14,7 +14,9 @@ struct SettingsSidebarView: View {
     @FocusState private var fieldFocused: Bool
 
     var body: some View {
-        let results = SettingsCatalog.search(text).filter { $0.section.isShown(enabled: features.enabled) }
+        let results = SettingsCatalog.search(text).filter {
+            $0.section.isShown(enabled: features.enabled) && (!$0.id.hasPrefix("orbChannel.pet") || features.petOn)
+        }
         let query = text.trimmingCharacters(in: .whitespaces)
         VStack(spacing: 0) {
             SidebarHeader(title: "Settings")

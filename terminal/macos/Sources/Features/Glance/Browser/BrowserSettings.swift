@@ -18,6 +18,8 @@ struct BrowserSettings: View {
     @ObservedObject private var features = StudioFeatures.shared
     @State private var confirmHistory = false
     @State private var confirmData = false
+    @State private var importing = false
+    @State private var lastImport = SignInImport.last
     /// What Clear old media can free and what the session records hold, read off the main thread; nil until read.
     @State private var mediaBytes: Int64?
     @State private var confirmMedia = false
@@ -85,6 +87,17 @@ struct BrowserSettings: View {
                         floatsMobile = $0
                         BrowserData.floatsMobileSite = $0
                     }))
+                }
+                if features.isOn(.browserColumn) {
+                    SettingsRow(id: "browser.importSignIns", name: "Import sign-ins",
+                                detail: lastImport.map {
+                                    "\($0.count.formatted()) sign-ins for \($0.sites.formatted()) sites from \($0.source), "
+                                        + $0.date.formatted(date: .abbreviated, time: .shortened)
+                                        + ". Import again when a site has signed you out."
+                                } ?? "Copies the sites you're signed in to in Chrome, Arc, Brave, Edge or Comet, so they "
+                                    + "open signed in here. Nothing leaves this Mac.") {
+                        StudioButton(title: lastImport == nil ? "Import…" : "Import Again…") { importing = true }
+                    }
                 }
                 SettingsRow(id: "browser.history", name: "History",
                             detail: "The pages you visited, kept on this Mac for the address field's suggestions.") {
@@ -185,6 +198,9 @@ struct BrowserSettings: View {
             }
         }
         .onAppear { if features.isOn(.commandCenter) { measureMedia() } }
+        .sheet(isPresented: $importing, onDismiss: { lastImport = SignInImport.last }) {
+            ImportSignInsSheet { importing = false }
+        }
         .alert("Clear old media?", isPresented: $confirmMedia) {
             Button("Clear Old Media", role: .destructive) { clearOldMedia() }
             Button("Cancel", role: .cancel) {}
@@ -198,7 +214,10 @@ struct BrowserSettings: View {
             Text("The address field stops suggesting pages you visited. Your apps and open tabs stay.")
         }
         .alert("Clear all site data?", isPresented: $confirmData) {
-            Button("Clear Site Data", role: .destructive) { BrowserData.clearSiteData() }
+            Button("Clear Site Data", role: .destructive) {
+                BrowserData.clearSiteData()
+                lastImport = nil
+            }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("You'll be signed out of every site in the Browser, including Slack, Jira and Confluence.")

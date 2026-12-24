@@ -9,6 +9,7 @@ import Testing
     .ticketMoved(key: "ABC-1", from: "To Do", to: "Done"),
     .prCIFailed(repo: "acme/app", number: 412, sha: "abc"),
     .journalClosed(date: "2026-10-09"),
+    .agentMessage(from: "a", to: "b", text: "hi", hops: 1),
   ]
   #expect(Set(events.map(\.name)) == Set(AutomationEvents.all.map(\.name)))
   for event in events {

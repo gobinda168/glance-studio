@@ -38,6 +38,11 @@ final class SQLiteDatabase {
     func double(_ column: Int32) -> Double { sqlite3_column_double(statement, column) }
 
     func bool(_ column: Int32) -> Bool { sqlite3_column_int(statement, column) != 0 }
+
+    func blob(_ column: Int32) -> Data {
+      guard let bytes = sqlite3_column_blob(statement, column) else { return Data() }
+      return Data(bytes: bytes, count: Int(sqlite3_column_bytes(statement, column)))
+    }
   }
 
   private let db: OpaquePointer

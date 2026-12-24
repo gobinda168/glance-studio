@@ -14,13 +14,14 @@ enum OrbChannelStudio {
         hub.onOpenSession = { focus($0) }
         hub.typeIntoSession = { session, text in session.surface.map { type(text, intoSurface: $0) } ?? false }
         hub.secretsEnabled = { StudioFeatures.shared.isOn(.secrets) }
+        hub.webEnabled = { BrowserColumn.isEnabled }
+        hub.webCall = { caller, call in await BrowserColumnAgent.run(caller, call) }
         hub.onTell = { session, markdown, size, speak, asked in
             GlanceTerminalHost.shared.tell(markdown, size: size, speak: speak, from: session, asked: asked)
         }
         OrbAssistant.shared.glancePath = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/glance").path
         OrbAssistantTools.startSession = { folder, prompt in newClaudeTab(folder: folder, prompt: prompt) }
         OrbAssistantTools.openTarget = { openAssistantTarget($0) }
-        OrbChannelHub.setOtherSpeech { GlanceTerminalHost.shared.isNarrating }
         let notifications = NotificationHub.shared
         if notifications.onOpen == nil { notifications.onOpen = { NoticeRouter.open($0) } }
         hub.start()

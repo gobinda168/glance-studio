@@ -38,7 +38,7 @@ enum BoardActions {
             // A held reply's text is on the split it went to, which with two tabs on one session needn't be the card's.
             let surface = heldOn ?? own
             guard let controller = TerminalController.all.first(where: { $0.surfaceTree.contains { $0.id == surface } }),
-                  let view = (NSApp.delegate as? AppDelegate)?.findSurface(forUUID: surface), let tab = controller.window else {
+                  let view = (NSApp.delegate as? AppDelegate)?.findSurface(forUUID: surface), controller.window != nil else {
                 BoardModel.shared.notice = "That tab is closed."
                 BoardModel.shared.rebuild()
                 return
@@ -50,14 +50,25 @@ enum BoardActions {
             }
             _ = controller.glanceSessionModel(following: surface)
             GlanceMode.set(true, in: controller)
-            // Select, then makeKey: ordering a tab front in native full screen sends the window off its Space.
-            tab.tabGroup?.selectedWindow = tab
-            tab.makeKey()
-            Ghostty.moveFocus(to: view)
+            NoticeRouter.focus(view)
         case .external:
             openTranscript(card, from: window)
+        case .claudeApp(let id, _):
+            openInClaude(id, title: card.title)
         case .nowhere:
             BoardRecap.open(card, from: window)
+        }
+    }
+
+    /// The Claude app at that session. Glance never answers or resumes one of these itself.
+    private static func openInClaude(_ id: String, title: String) {
+        guard let link = ClaudeAppSession.link(id), let app = NSWorkspace.shared.urlForApplication(toOpen: link) else {
+            BoardModel.shared.notice = "The Claude app didn't open. Look for “\(title)” there."
+            return
+        }
+        NSWorkspace.shared.open([link], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration()) { _, error in
+            guard error != nil else { return }
+            DispatchQueue.main.async { MainActor.assumeIsolated { BoardModel.shared.notice = "The Claude app didn't open. Look for “\(title)” there." } }
         }
     }
 
@@ -163,6 +174,23 @@ enum BoardActions {
         })
     }
 
+    /// An answer from the Needs you panel. A button on a prompt the board could answer goes the board's way; the rest (a plan,
+    /// ticks, a long list, typed words) is checked at the click and typed as the Glance view's answers are.
+    static func answerInPanel(_ shown: PendingPrompt, _ answer: PromptAnswer, on card: BoardCard, done: @escaping (BoardAnswerResult) -> Void) {
+        if case .option = answer, BoardPromptGuard.way(shown, session: card.id) == .strict {
+            return self.answer(shown, answer, on: card, done: done)
+        }
+        NeedsYouStudio.shared.refresh()
+        let live = reading(shown)
+        if let refused = BoardPromptGuard.dialogRefusal(answer, shown: shown, session: card.id, linked: live.linked, live: live.prompt,
+                                                        screen: live.screen) {
+            NSLog("Glance Studio: a Needs you answer was refused: %@", String(describing: refused))
+            BoardModel.shared.rebuild()
+            return done(.changed)
+        }
+        NeedsYouStudio.shared.answerFromPanel(shown, answer) { done($0 ? .sent : .failed) }
+    }
+
     /// Why this answer may not go now.
     private static func refusal(_ shown: PendingPrompt, on card: BoardCard) -> BoardPromptGuard.Refusal? {
         let live = reading(shown)
@@ -186,13 +214,15 @@ enum BoardActions {
         SessionResume.folder(session: card.id, candidates: [card.cwd, card.worktree].compactMap { $0 }, projects: projects)
     }
 
-    static func resume(_ card: BoardCard, from window: NSWindow?) {
+    static func resume(_ card: BoardCard, from window: NSWindow?, done: ((Bool) -> Void)? = nil) {
         Task {
             let folder = await Task.detached(priority: .userInitiated) { resumeFolder(card) }.value
             guard let folder, SessionInput.resumeTab(session: card.id, folder: folder, beside: window) else {
                 BoardModel.shared.notice = "Couldn't resume that session: its folder is gone."
+                done?(false)
                 return
             }
+            done?(true)
         }
     }
 
@@ -202,7 +232,7 @@ enum BoardActions {
             return
         }
         let url = URL(fileURLWithPath: path)
-        EditorTabs.open(.razor, root: url.deletingLastPathComponent().path, from: window)?
+        EditorTabs.open(root: url.deletingLastPathComponent().path, from: window)?
             .openFile(url.lastPathComponent, line: nil, column: nil)
     }
 }

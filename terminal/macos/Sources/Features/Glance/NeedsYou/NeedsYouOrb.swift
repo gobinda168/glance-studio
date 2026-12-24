@@ -20,6 +20,9 @@ final class NeedsYouOrb: NSObject, WKNavigationDelegate {
     private var pending = false
     private var timer: Timer?
 
+    /// Where it is, while it shows: the panel opens beside it.
+    var visibleFrame: NSRect? { panel?.isVisible == true ? panel?.frame : nil }
+
     func update(pending: Bool) {
         self.pending = pending
         if pending, timer == nil {
@@ -146,7 +149,8 @@ final class NeedsYouOrb: NSObject, WKNavigationDelegate {
         override func mouseUp(with event: NSEvent) {
             defer { start = nil; moved = false }
             guard start != nil else { return }
-            if moved { Prefs.needsYouOrbOrigin = window?.frame.origin } else { _ = OrbAttention.orbClicked() }
+            if moved { Prefs.needsYouOrbOrigin = window?.frame.origin }
+            else if NeedsYouPanel.shared.isOpen || !OrbAttention.orbClicked() { NeedsYouPanel.shared.toggle() }
         }
     }
 }

@@ -1467,7 +1467,8 @@ link: RepeatableLink = .{},
 
 /// Enable URL matching. URLs are matched on hover with control (Linux) or
 /// command (macOS) pressed and open using the default system application for
-/// the linked URL.
+/// the linked URL. Glance: http and https addresses also match with nothing
+/// pressed, so a plain click opens them.
 ///
 /// The URL matcher is always lowest priority of any configured links (see
 /// `link`). If you want to customize URL matching, use `link` and disable this.
@@ -4075,6 +4076,13 @@ pub fn default(alloc_gpa: Allocator) Allocator.Error!Config {
     // Add our default command palette entries
     try result.@"command-palette-entry".init(alloc);
 
+    // Glance: a plain click opens a web address.
+    try result.link.links.append(alloc, .{
+        .regex = url.web_regex,
+        .action = .{ .open = {} },
+        .highlight = .{ .hover_mods = .{} },
+    });
+
     // Add our default link for URL detection
     try result.link.links.append(alloc, .{
         .regex = url.regex,
@@ -4927,9 +4935,9 @@ pub fn finalize(self: *Config) !void {
     if (self.@"window-width" > 0) self.@"window-width" = @max(10, self.@"window-width");
     if (self.@"window-height" > 0) self.@"window-height" = @max(4, self.@"window-height");
 
-    // If URLs are disabled, cut off the first link. The first link is
-    // always the URL matcher.
-    if (!self.@"link-url") self.link.links.items = self.link.links.items[1..];
+    // If URLs are disabled, cut off the first links. The first two links
+    // are always the URL matchers (Glance: web addresses, then all of them).
+    if (!self.@"link-url") self.link.links.items = self.link.links.items[2..];
 
     // We warn when the quit-after-last-window-closed-delay is set to a very
     // short value because it can cause Ghostty to quit before the first
@@ -11380,4 +11388,27 @@ test "compatibility: window new-window" {
             cfg.@"macos-dock-drop-behavior",
         );
     }
+}
+
+test "default links: a plain click opens web addresses, the modifier every link" {
+    const testing = std.testing;
+    var cfg = try Config.default(testing.allocator);
+    defer cfg.deinit();
+
+    const links = cfg.link.links.items;
+    try testing.expectEqual(@as(usize, 2), links.len);
+    try testing.expectEqualStrings(url.web_regex, links[0].regex);
+    try testing.expect(links[0].highlight.hover_mods.empty());
+    try testing.expectEqualStrings(url.regex, links[1].regex);
+    try testing.expect(links[1].highlight.hover_mods.equal(inputpkg.ctrlOrSuper(.{})));
+}
+
+test "link-url off drops both default links" {
+    const testing = std.testing;
+    var cfg = try Config.default(testing.allocator);
+    defer cfg.deinit();
+
+    cfg.@"link-url" = false;
+    try cfg.finalize();
+    try testing.expectEqual(@as(usize, 0), cfg.link.links.items.len);
 }

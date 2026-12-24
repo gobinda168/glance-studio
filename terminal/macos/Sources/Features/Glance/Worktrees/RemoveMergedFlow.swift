@@ -34,13 +34,13 @@ enum RemoveMergedFlow {
         alert.addButton(withTitle: "Remove")
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        let ticked = zip(merged, boxes).filter { $0.1.state == .on }.map { (path: $0.0.path, branch: $0.0.branch) }
+        let ticked = zip(merged, boxes).filter { $0.1.state == .on }.map { (path: $0.0.path, name: $0.0.name) }
         guard !ticked.isEmpty else { return }
-        let mainRoot = repo.main
+        let folder = repo.repo
         Task { @MainActor in
             // Deleting the folders can take a while (node_modules): off the main thread.
             let failures = await Task.detached(priority: .userInitiated) {
-                ticked.compactMap { WorktreeActions.remove(worktree: $0.path, branch: $0.branch, mainRoot: mainRoot)?.message }
+                ticked.compactMap { WorktreeBook.removeMerged($0.path, repo: folder)?.line($0.name) }
             }.value
             WorktreesModel.shared.refresh()
             guard !failures.isEmpty else { return }

@@ -159,18 +159,10 @@ struct MeetingsSidebarView: View {
 
 /// The red dot of a recording under way: a slow breath, still under Reduce Motion.
 struct RecordingDot: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var dim = false
-
     var body: some View {
-        Circle()
-            .fill(GlanceColor.critical)
+        Looping(loop: .fade(low: 0.45), period: 2.4) { Circle().fill(GlanceColor.critical) }
             .frame(width: 9, height: 9)
-            .opacity(dim ? 0.45 : 1)
-            .onAppear {
-                guard !reduceMotion else { return }
-                withAnimation(.easeInOut(duration: 1.2).repeatForever(autoreverses: true)) { dim = true }
-            }
+            .accessibilityElement(children: .ignore)
             .accessibilityLabel("Recording")
     }
 }

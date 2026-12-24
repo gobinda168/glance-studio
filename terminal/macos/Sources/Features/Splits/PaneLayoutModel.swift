@@ -279,6 +279,19 @@ final class PaneLayoutModel: ObservableObject {
         Ghostty.moveFocus(to: view)
     }
 
+    /// Has the window of `panes` draw `view`: its tab picked in the tabs view, or back from the dock.
+    static func show(_ view: Ghostty.SurfaceView, panes: [UUID]) {
+        if let model = live[view.id]?.value {
+            if model.tabbed { model.select(view) } else if model.minimized.contains(view.id) { model.restore(view) }
+            return
+        }
+        // A restored tab not shown yet: its first sync applies this.
+        for id in panes {
+            pending[id]?.active = view.id.uuidString
+            pending[id]?.minimized.removeAll { $0 == view.id.uuidString }
+        }
+    }
+
     // MARK: Tab order and names
 
     /// `leaves` in the tab bar's order.

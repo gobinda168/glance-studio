@@ -9,8 +9,6 @@ private struct PaneDot: View {
     let state: PaneLayoutModel.State
     var loud = false
 
-    @State private var pulse = false
-
     private var color: Color {
         switch state {
         case .running: StudioColors.coral
@@ -23,27 +21,19 @@ private struct PaneDot: View {
     var body: some View {
         ZStack {
             if loud {
-                Circle()
-                    .stroke(color, lineWidth: 1.5)
-                    .frame(width: 8, height: 8)
-                    .scaleEffect(pulse ? 2.4 : 1)
-                    .opacity(pulse ? 0 : 0.9)
+                Looping(loop: .ripple(to: 2.4), period: 1.1) {
+                    Circle().stroke(color.opacity(0.9), lineWidth: 1.5).frame(width: 8, height: 8)
+                }
+                .frame(width: 10, height: 10)
             }
-            Circle()
-                .fill(color)
-                .frame(width: 8, height: 8)
-                .opacity(state == .running && pulse ? 0.45 : 1)
+            // A program stays open for hours (every `claude` does), so its light must cost nothing.
+            if state == .running {
+                Looping(loop: .fade(low: 0.45), period: 1.8) { Circle().fill(color) }.frame(width: 8, height: 8)
+            } else {
+                Circle().fill(color).frame(width: 8, height: 8)
+            }
         }
         .frame(width: 16, height: 16)
-        .onAppear { startPulse() }
-        .onChange(of: state) { _ in startPulse() }
-        .onChange(of: loud) { _ in startPulse() }
-    }
-
-    private func startPulse() {
-        pulse = false
-        guard state == .running || loud else { return }
-        withAnimation(.easeInOut(duration: loud ? 1.1 : 0.9).repeatForever(autoreverses: !loud)) { pulse = true }
     }
 }
 
@@ -174,8 +164,10 @@ struct PaneTabBar: View {
     private static let space = "paneTabs"
     private static let spacing: CGFloat = 4
     static let sideWidth: CGFloat = 210
+    static let height: CGFloat = 34
 
     @AppStorage(PaneLayoutModel.tabsOnRightKey) private var tabsOnRight = false
+    @ObservedObject private var features = StudioFeatures.shared
     @State private var frames: [UUID: CGRect] = [:]
     @State private var drag: PaneTabDrag?
     /// A drag's mouse-up isn't a click on the tab.
@@ -217,7 +209,7 @@ struct PaneTabBar: View {
                 buttons
             }
             .padding(.horizontal, 8)
-            .frame(height: 34)
+            .frame(height: Self.height)
             .background(StudioColors.bar)
             .overlay(alignment: .bottom) { Rectangle().fill(StudioColors.line).frame(height: 1) }
         }
@@ -229,6 +221,9 @@ struct PaneTabBar: View {
 
     private var buttons: some View {
         HStack(spacing: 1) {
+            if features.isOn(.browserColumn), let view = tabs.first(where: { $0.id == active }) {
+                BrowserGlobe(model: view.browser)
+            }
             PaneIconButton(symbol: vertical ? "rectangle.topthird.inset.filled" : "sidebar.right",
                            help: vertical ? "Show tabs on top" : "Show tabs on the right") {
                 withAnimation(PaneLayoutModel.animation) { tabsOnRight.toggle() }
@@ -439,6 +434,7 @@ struct PaneIconButton: View {
     let symbol: String
     let help: String
     var destructive = false
+    var on = false
     let action: () -> Void
 
     @State private var hovering = false
@@ -447,7 +443,7 @@ struct PaneIconButton: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(hovering ? (destructive ? StudioColors.danger : StudioColors.ink) : StudioColors.muted)
+                .foregroundStyle(on ? StudioColors.coralInk : hovering ? (destructive ? StudioColors.danger : StudioColors.ink) : StudioColors.muted)
                 .frame(width: 24, height: 24)
                 .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(hovering ? (destructive ? StudioColors.dangerFill : StudioColors.hover) : .clear))
                 .contentShape(Rectangle())
@@ -456,6 +452,22 @@ struct PaneIconButton: View {
         .onHover { hovering = $0 }
         .help(help)
         .accessibilityLabel(help)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// The browser of the terminal whose pane tab is open (⌥⌘O): lit while it shows.
+private struct BrowserGlobe: View {
+    @ObservedObject var model: BrowserColumnModel
+
+    var body: some View {
+        let browser = model.isOpen && model.half == .browser, side = model.isOpen && model.half == .sideChat
+        PaneIconButton(symbol: "globe", help: browser ? "Hide this terminal's browser (⌥⌘O)" : "Show this terminal's browser (⌥⌘O)",
+                       on: browser) { BrowserColumn.toggle(model) }
+        if BrowserColumn.hasSideChat {
+            PaneIconButton(symbol: "bubble.left", help: side ? "Hide the side chat" : "Side chat: ask about this session without interrupting it",
+                           on: side) { BrowserColumn.toggleSideChat(model) }
+        }
     }
 }
 

@@ -27,8 +27,10 @@ extension TerminalRestorableState {
 
         // GLANCE: the tab showed the Glance view (command center). Optional with a default, version stays 7.
         var glanceMode: Bool? = nil
-        // GLANCE: the browser column (open, width, tabs). Optional with a default, version stays 7.
+        // GLANCE: the tab's one browser column, in states saved before each terminal had its own. Only read.
         var glanceBrowserColumn: BrowserColumnSaved? = nil
+        // GLANCE: each terminal's browser (open, width, tabs) by the terminal's id. Optional with a default, version stays 7.
+        var glanceBrowsers: [String: BrowserColumnSaved]? = nil
     }
 }
 
@@ -44,9 +46,12 @@ extension TerminalRestorableState.InternalState where ViewType == Ghostty.Surfac
             glanceGroup: MainActor.assumeIsolated { controller.window.flatMap { TabGroups.shared.group(of: $0) } },
             glancePanes: MainActor.assumeIsolated { PaneLayoutModel.saved(panes: controller.surfaceTree.map(\.id)) },
             glanceMode: MainActor.assumeIsolated { controller.glanceMode ? true : nil },
-            // GLANCE: the browser column, only with the feature on.
-            glanceBrowserColumn: MainActor.assumeIsolated {
-                StudioFeatures.shared.isOn(.browserColumn) ? controller.existingBrowserColumn?.saved(open: controller.browserColumnOpen) : nil
+            // GLANCE: the terminals' browsers, only with the feature on.
+            glanceBrowsers: MainActor.assumeIsolated {
+                guard StudioFeatures.shared.isOn(.browserColumn) else { return nil }
+                return Dictionary(uniqueKeysWithValues: controller.surfaceTree.compactMap { view in
+                    view.browser.saved().map { (view.id.uuidString, $0) }
+                })
             },
         )
     }

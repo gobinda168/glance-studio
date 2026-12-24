@@ -764,7 +764,7 @@ private struct StatusBadges: View {
 /// Claude is thinking in this tab: a teal light that pulses, as the orb does on Home and in the Glance pane.
 private struct ThinkingLight: View {
     var body: some View {
-        Breathing(period: 1.4, low: 0.35) {
+        Looping(loop: .fade(low: 0.35), period: 1.4) {
             LEDDot(color: GlassChrome.teal, size: 8)
         }
         .frame(width: 10, height: 10)

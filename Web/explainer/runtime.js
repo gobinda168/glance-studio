@@ -36,6 +36,17 @@
     }
   }
 
+  // The question a page leaves open is answered from it: Answer quotes it in the composer.
+  for (const row of document.querySelectorAll(".check.open")) {
+    if (row.hasAttribute("data-detail") || row.querySelector(".reply")) continue;
+    row.dataset.reply = "";
+    row.setAttribute("role", "button");
+    row.tabIndex = 0;
+    const answer = document.createElement("span");
+    answer.className = "reply"; answer.textContent = "Answer";
+    row.append(answer);
+  }
+
   // Each sentence is its own span, so the one being said can stand out.
   for (const b of beats) {
     const say = b.querySelector(".say");
@@ -95,6 +106,8 @@
     if (listen) return send({ type: "play", i: beats.indexOf(listen.closest("[data-beat]")) });
     const ask = e.target.closest(".ask");
     if (ask) return send({ type: "ask", title: ask.closest("[data-beat]").querySelector("h2").textContent });
+    const reply = e.target.closest("[data-reply]");
+    if (reply) return send({ type: "reply", question: (reply.querySelector(".t") || reply).textContent.trim() });
     const file = e.target.closest("[data-file]");
     if (file) return send({ type: "open", path: file.dataset.file });
     const pick = e.target.closest("[data-show]");
@@ -116,6 +129,11 @@
       box.hidden = same;
       box.textContent = same ? "" : node.dataset.detail;
     }
+  });
+
+  document.addEventListener("keydown", (e) => {
+    const reply = e.target.closest?.("[data-reply]");
+    if (reply && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); reply.click(); }
   });
 
   new ResizeObserver(() => send({ type: "height", h: Math.ceil(document.body.getBoundingClientRect().height) })).observe(document.body);

@@ -23,11 +23,21 @@ private let now = Date(timeIntervalSince1970: 1_760_000_000)
 }
 
 @Test func aFinishedTurnNamesItsFolder() {
-  let n = TerminalNotices.finished(cwd: "/Users/me/Code/api", at: now)
+  let n = TerminalNotices.finished(surface: nil, cwd: "/Users/me/Code/api", at: now)
   #expect(n.kind == .claudeFinished)
   #expect(n.title == "api")
   #expect(n.threadKey == "claude:/Users/me/Code/api")
   #expect(n.target == .terminal(surface: nil, cwd: "/Users/me/Code/api"))
+}
+
+@Test func aFinishedTurnOpensItsOwnTerminal() {
+  // Two sessions in one folder: each notice goes to its own split, and replaces that split's "needs input".
+  let first = TerminalNotices.finished(surface: "S1", cwd: "/Users/me/Code/api", at: now)
+  let second = TerminalNotices.finished(surface: "S2", cwd: "/Users/me/Code/api", at: now)
+  #expect(first.target == .terminal(surface: "S1", cwd: "/Users/me/Code/api"))
+  #expect(second.target == .terminal(surface: "S2", cwd: "/Users/me/Code/api"))
+  #expect(first.id != second.id)
+  #expect(first.threadKey == TerminalNotices.notice(surface: "S1", cwd: nil, title: "Claude Code", body: "", at: now).threadKey)
 }
 
 @Test func notificationsSitAtTheStripsBottom() {

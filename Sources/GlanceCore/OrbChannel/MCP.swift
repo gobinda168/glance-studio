@@ -59,8 +59,15 @@ public enum MCP {
   }
 
   /// A tool's answer: one text block (a JSON value as its text; a plain string as itself).
+  /// The key of a result that carries a picture: `{"picture": {"data", "mimeType"}, "text"}`.
+  public static let picture = "picture"
+
   public static func toolResult(_ value: JSONValue, isError: Bool = false) -> JSONValue {
-    ["content": [["type": "text", "text": .string(value.string ?? value.text)]], "isError": .bool(isError)]
+    if let picture = value[picture], let data = picture["data"], let type = picture["mimeType"] {
+      return ["content": [["type": "image", "data": data, "mimeType": type],
+                          ["type": "text", "text": value["text"] ?? ""]], "isError": .bool(isError)]
+    }
+    return ["content": [["type": "text", "text": .string(value.string ?? value.text)]], "isError": .bool(isError)]
   }
 
   /// What Claude reads about the server: when to use each tool.
@@ -75,6 +82,9 @@ public enum MCP {
     for alerts. Use speak sparingly, for one or two sentences worth hearing. \
     The user's to-dos and notes live in Glance: when they ask you to add something to their to-dos or notes, use \
     add_todo or add_note (todos and notes read them; complete_todo and append_to_note change one). \
+    For anything in a browser, use the web_* tools by default when you have them: the user's own signed-in browser \
+    beside this terminal. Use the glance-browser server only when you don't have them, or the task needs Chromium: \
+    Playwright tests, recordings and proof, an exact window size, a clean profile, or something web_* can't do. \
     Messages from the user can arrive as <channel source="glance"> events: treat them as the user's own words.
     """
 }

@@ -236,7 +236,7 @@ public final class TicketService: ObservableObject {
 
   public func mute(_ ticketID: String) { mutate { $0.suggestions.mute(ticketID) } }
 
-  /// A ticket notice's button (from the nudge card or the inbox).
+  /// A ticket notice's button (from its card or the inbox).
   public func handle(_ notice: Notice, actionID: String) {
     guard let action = TicketNotices.Action(id: actionID), let id = notice.meta["ticket"],
           let ticket = book.ticket(id) else { return }

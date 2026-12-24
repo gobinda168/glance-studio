@@ -12,7 +12,7 @@ struct RazorTabView: View {
             if tabSidebar.isOpen {
                 SidebarColumn()
             }
-            HSplitView {
+            StudioColumns {
                 EditorWebHost(view: controller.web.view)
                     .frame(minWidth: 300, maxWidth: .infinity, maxHeight: .infinity)
                     .overlay(alignment: .bottomTrailing) {

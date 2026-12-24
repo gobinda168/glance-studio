@@ -67,6 +67,9 @@ struct TerminalView<ViewModel: TerminalViewModel>: View {
     // GLANCE: the split view's width, measured; the browser column shares it (less the Glance side pane) with the terminal.
     @State private var splitWidth: CGFloat = 0
 
+    // GLANCE: the pane tabs view's bar, which the Hyperviz view leaves showing so the tabs can be switched from it.
+    @State private var paneTabBar = EdgeInsets()
+
     // Various state values sent back up from the currently focused terminals.
     @FocusedValue(\.ghosttySurfaceView) private var focusedSurface
     @FocusedValue(\.ghosttySurfacePwd) private var surfacePwd
@@ -93,7 +96,7 @@ struct TerminalView<ViewModel: TerminalViewModel>: View {
                 // pane on its right (body kept at its upstream indent).
                 HStack(spacing: 0) {
                 if tabSidebar.isOpen { SidebarColumn() }
-                HSplitView {
+                StudioColumns {
                 VStack(spacing: 0) {
                     // If we're running in debug mode we show a warning so that users
                     // know that performance will be degraded.
@@ -114,7 +117,16 @@ struct TerminalView<ViewModel: TerminalViewModel>: View {
                             if newValue != nil {
                                 lastFocusedSurface = .init(newValue)
                                 self.delegate?.focusedSurfaceDidChange(to: newValue)
+                                // GLANCE: a pane tab picked in Hyperviz focuses its hidden terminal: the keyboard goes
+                                // back to that split's composer.
+                                if viewModel.glanceMode, let controller = delegate as? BaseTerminalController {
+                                    controller.glanceSessionModel(for: newValue?.id).takeKeyboard()
+                                }
                             }
+                        }
+                        .onPreferenceChange(PaneTabBarInset.self) { inset in // GLANCE
+                            paneTabBar = inset
+                            (delegate as? BaseTerminalController)?.paneTabsShow = inset != EdgeInsets()
                         }
                         .onChange(of: pwdURL) { newValue in
                             self.delegate?.pwdDidChange(to: newValue)
@@ -136,30 +148,38 @@ struct TerminalView<ViewModel: TerminalViewModel>: View {
                             .padding(.trailing, coverWidth) // GLANCE: the orb and its card stay left of an overlaid browser column.
                     }
                 }
-                // GLANCE: the Glance view of this tab's Claude session, over the (still running) terminal.
+                // GLANCE: the Glance view of the focused split's Claude session, over the (still running) terminal. Each
+                // split has its own, so each pane tab shows its own session.
                 .overlay {
                     if viewModel.glanceMode, StudioFeatures.shared.isOn(.commandCenter),
                        let controller = delegate as? BaseTerminalController {
-                        SessionView(model: controller.glanceSessionModel())
-                            // GLANCE: lays out only beside an overlaid browser column, never under it.
-                            .padding(.trailing, coverWidth)
+                        let model = controller.glanceSessionModel(for: lastFocusedSurface?.value?.id)
+                        // A new view per split (its draft and scroll are its own); the switch itself doesn't fade.
+                        ZStack { SessionView(model: model).id(model.surface) }
+                            // GLANCE: lays out only beside an overlaid browser column, never under it, and below or
+                            // beside the pane tabs' bar.
+                            .padding(.top, paneTabBar.top)
+                            .padding(.trailing, max(coverWidth, paneTabBar.trailing))
                             .transition(.opacity.animation(.easeOut(duration: 0.16)))
                     }
                 }
                 // GLANCE: a tab too narrow for both: the column covers its right side.
                 .overlay(alignment: .trailing) {
                     if showsColumn, BrowserColumnLayout.overlays(space: Double(columnSpace)),
-                       let controller = delegate as? BaseTerminalController {
-                        BrowserColumnView(model: controller.browserColumn)
-                            .browserColumnWidth(model: controller.browserColumn, space: columnSpace, overlay: true)
+                       let model = (delegate as? BaseTerminalController)?.browserColumn {
+                        BrowserColumnView(model: model)
+                            .browserColumnWidth(model: model, space: columnSpace, overlay: true)
+                            .id(ObjectIdentifier(model))
                     }
                 }
 
                 // GLANCE: the browser column beside the terminal or Hyperviz view (spec 2026-11-24-browser-column-design.md).
+                // A new view per terminal, so an address half typed in one doesn't show in another.
                 if showsColumn, !BrowserColumnLayout.overlays(space: Double(columnSpace)),
-                   let controller = delegate as? BaseTerminalController {
-                    BrowserColumnView(model: controller.browserColumn)
-                        .browserColumnWidth(model: controller.browserColumn, space: columnSpace, overlay: false)
+                   let model = (delegate as? BaseTerminalController)?.browserColumn {
+                    BrowserColumnView(model: model)
+                        .browserColumnWidth(model: model, space: columnSpace, overlay: false)
+                        .id(ObjectIdentifier(model))
                 }
 
                 if viewModel.glancePaneOpen && viewModel.glancePlacement == .sidebar {
@@ -193,7 +213,7 @@ struct TerminalView<ViewModel: TerminalViewModel>: View {
         }
     }
 
-    // GLANCE: the browser column shows on this tab (the flag is checked here too, so switching it off hides it at once).
+    // GLANCE: the browser of the terminal you're in is open (the flag is checked here too, so switching it off hides it at once).
     private var showsColumn: Bool { viewModel.browserColumnOpen && StudioFeatures.shared.isOn(.browserColumn) }
 
     // GLANCE: what the browser column shares with the terminal: the split view's width less the Glance side pane when
@@ -207,8 +227,8 @@ struct TerminalView<ViewModel: TerminalViewModel>: View {
     // Hyperviz view and the floating orb keep clear of it.
     private var coverWidth: CGFloat {
         guard showsColumn, BrowserColumnLayout.overlays(space: Double(columnSpace)),
-              let controller = delegate as? BaseTerminalController else { return 0 }
-        return CGFloat(BrowserColumnLayout.width(saved: controller.browserColumn.savedWidth, space: Double(columnSpace)))
+              let model = (delegate as? BaseTerminalController)?.browserColumn else { return 0 }
+        return CGFloat(BrowserColumnLayout.width(saved: model.savedWidth, space: Double(columnSpace)))
     }
 }
 

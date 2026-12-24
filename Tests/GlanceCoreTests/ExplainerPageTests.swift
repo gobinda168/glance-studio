@@ -187,10 +187,15 @@ func theStoreRefusesIDsThatLeaveItsFolder(id: String) {
   #expect(ExplainerBridge.parse(["type": "play", "i": 1]) == .play(index: 1))
   #expect(ExplainerBridge.parse(["type": "ask", "title": "Why"]) == .ask(title: "Why"))
   #expect(ExplainerBridge.parse(["type": "open", "path": "a.swift"]) == .open(path: "a.swift"))
+  #expect(ExplainerBridge.parse(["type": "reply", "question": "Post it?"]) == .reply(question: "Post it?"))
   for bad: Any in ["nope", 3, ["x": 1], ["type": "send"], ["type": "height", "h": -1], ["type": "height", "h": 1e9], ["type": "height", "h": "tall"],
-                   ["type": "play", "i": 1.5], ["type": "play", "i": 999], ["type": "ask", "title": ""], ["type": "open", "path": String(repeating: "a", count: 2000)]] as [Any] {
+                   ["type": "play", "i": 1.5], ["type": "play", "i": 999], ["type": "ask", "title": ""], ["type": "reply", "question": ""], ["type": "open", "path": String(repeating: "a", count: 2000)]] as [Any] {
     #expect(ExplainerBridge.parse(bad) == nil)
   }
+}
+
+@Test func aReplyQuotesTheQuestionOnOneLine() {
+  #expect(ExplainerBridge.replyText(question: "Send it\n first,  or post?") == "> Send it first, or post?\n")
 }
 
 @Test func askIsOneLine() {

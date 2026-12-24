@@ -5,36 +5,29 @@ import SwiftUI
 /// bubble, GitHub the pull request, Meetings the clock, Claude the terminal prompt. Stroked in the foreground style, the
 /// 24-unit grid scaled to `size` points with round caps and joins, as Studio's `StudioIcon` draws them.
 public struct NoticeGlyph: View {
-  let source: Notice.Source
+  let icon: StudioIcons.Name
+  let label: String
   let size: CGFloat
 
   public init(source: Notice.Source, size: CGFloat) {
-    self.source = source
-    self.size = size
+    (icon, label, self.size) = (CardFace.icon(source), source.title, size)
   }
 
-  static func icon(_ source: Notice.Source) -> StudioIcons.Name {
-    switch source {
-    case .slack: .chats
-    case .github: .pullRequest
-    case .meeting: .clock
-    case .claude: .terminal
-    case .tickets: .checklist
-    case .automations: .automations
-    }
-  }
+  /// Decoration: VoiceOver passes it by.
+  public init(_ icon: StudioIcons.Name, size: CGFloat) { (self.icon, label, self.size) = (icon, "", size) }
 
   public var body: some View {
     let scale = size / CGFloat(StudioIcons.grid)
     ZStack {
-      ForEach(Array(StudioIcons.shapes(Self.icon(source)).enumerated()), id: \.offset) { _, shape in
+      ForEach(Array(StudioIcons.shapes(icon).enumerated()), id: \.offset) { _, shape in
         GlyphShape(segments: shape.segments)
           .stroke(style: StrokeStyle(lineWidth: CGFloat(StudioIcons.strokeWidth) * scale, lineCap: .round,
                                      lineJoin: .round, dash: shape.dash.map { CGFloat($0) * scale }))
       }
     }
     .frame(width: size, height: size)
-    .accessibilityLabel(source.title)
+    .accessibilityLabel(label)
+    .accessibilityHidden(label.isEmpty)
   }
 }
 

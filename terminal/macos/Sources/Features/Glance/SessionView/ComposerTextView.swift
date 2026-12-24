@@ -95,6 +95,8 @@ struct ComposerTextView: NSViewRepresentable {
     let submit: () -> Void
     let escape: () -> Void
     let attach: ([URL]) -> Void
+    /// ↑ in an empty field: true when it took the key (the last queued message comes back to edit).
+    var upWhenEmpty: (() -> Bool)? = nil
     // Read so the field's colours are set again when the appearance changes.
     @Environment(\.colorScheme) private var colorScheme
 
@@ -208,6 +210,7 @@ struct ComposerTextView: NSViewRepresentable {
             case #selector(NSResponder.insertTab(_:)):
                 return parent.menuOpen && parent.acceptMenu()
             case #selector(NSResponder.moveUp(_:)):
+                if !parent.menuOpen, textView.string.isEmpty, let up = parent.upWhenEmpty { return up() }
                 guard parent.menuOpen else { return false }
                 parent.moveMenu(-1)
                 return true

@@ -14,10 +14,13 @@ final class GlanceModeSwitchModel: ObservableObject {
     private weak var window: NSWindow?
     private var cancellables = Set<AnyCancellable>()
     private var modeToken: AnyCancellable?
-    /// A terminal tab with Feature.browserColumn on: the globe shows.
+    /// A terminal tab with Feature.browserColumn on, and no pane tabs' bar, which has the globe (`BrowserGlobe`).
     @Published private(set) var columnAvailable = false
     @Published private(set) var columnOn = false
+    @Published private(set) var sideChatOn = false
     private var columnToken: AnyCancellable?
+    private var sideToken: AnyCancellable?
+    private var paneTabsToken: AnyCancellable?
 
     /// Something to show: the switch, the globe or both.
     var showsAnything: Bool { available || columnAvailable }
@@ -52,10 +55,19 @@ final class GlanceModeSwitchModel: ObservableObject {
             guard let self, self.on != $0 else { return }
             self.on = $0
         }
-        let column = (browserColumn ?? StudioFeatures.shared.isOn(.browserColumn)) && controller != nil
+        let column = (browserColumn ?? StudioFeatures.shared.isOn(.browserColumn)) && controller?.paneTabsShow == false
         if columnAvailable != column { columnAvailable = column }
         let open = controller?.browserColumnOpen == true
         if columnOn != open { columnOn = open }
+        // After the change, when `refresh` reads the new value.
+        paneTabsToken = controller?.$paneTabsShow.dropFirst().removeDuplicates().receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.refresh() }
+        let side = controller?.sideChatOpen == true
+        if sideChatOn != side { sideChatOn = side }
+        sideToken = controller?.$sideChatOpen.dropFirst().sink { [weak self] in
+            guard let self, self.sideChatOn != $0 else { return }
+            self.sideChatOn = $0
+        }
         columnToken = controller?.$browserColumnOpen.dropFirst().sink { [weak self] in
             guard let self, self.columnOn != $0 else { return }
             self.columnOn = $0
@@ -87,6 +99,7 @@ struct GlanceModeSwitch: View {
                         .help("Terminal or Hyperviz view (⌥⌘G)")
                     }
                     if model.columnAvailable { columnButton }
+                    if model.columnAvailable, model.available { sideChatButton }
                 }
             } else {
                 Color.clear.frame(width: 1, height: 1)   // the toolbar drops zero-size items
@@ -94,19 +107,27 @@ struct GlanceModeSwitch: View {
         }
     }
 
-    /// The browser column's globe (⌥⌘O): lit while the column shows.
+    /// The globe (⌥⌘O): lit while this terminal's browser shows.
     private var columnButton: some View {
         Button { BrowserColumn.toggle(window) } label: {
             StudioIcon(.globe, size: 13)
-                .foregroundStyle(model.columnOn ? StudioColors.coralInk : StudioColors.muted)
-                .frame(width: 28, height: 24)
-                .background(Capsule().fill(model.columnOn ? StudioColors.card : StudioColors.chip))
-                .contentShape(Capsule())
+                .frame(width: 30, height: 26)
+                .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .help(model.columnOn ? "Hide the browser column (⌥⌘O)" : "Show a browser beside this tab (⌥⌘O)")
+        .buttonStyle(ChromeButtonStyle(isOn: model.columnOn && !model.sideChatOn))
+        .help(model.columnOn && !model.sideChatOn ? "Hide this terminal's browser (⌥⌘O)" : "Show this terminal's browser (⌥⌘O)")
         .accessibilityLabel("Browser column")
-        .accessibilityAddTraits(model.columnOn ? .isSelected : [])
+        .accessibilityAddTraits(model.columnOn && !model.sideChatOn ? .isSelected : [])
+    }
+
+    private var sideChatButton: some View {
+        Button { if let column = BrowserColumn.controller(window)?.browserColumn { BrowserColumn.toggleSideChat(column) } } label: {
+            StudioIcon(.sideChat, size: 13).frame(width: 30, height: 26).contentShape(Rectangle())
+        }
+        .buttonStyle(ChromeButtonStyle(isOn: model.sideChatOn))
+        .help(model.sideChatOn ? "Hide the side chat" : "Side chat: ask about this session without interrupting it")
+        .accessibilityLabel("Side chat")
+        .accessibilityAddTraits(model.sideChatOn ? .isSelected : [])
     }
 
     /// Looked up at the click, so the view never holds the controller.

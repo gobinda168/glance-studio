@@ -33,7 +33,7 @@ final class GlanceTerminalHost: NSObject {
     private let stub = StatusStub()
     private var didLaunch = false
     private let watcher = TranscriptWatcher()
-    private let dictation = DictationController()
+    let dictation = DictationController()
     private let sink = SurfaceTextSink()
     private var router = SessionRouter()
     /// Which Claude session runs in which terminal (mods/glance-session's SessionStart hook).
@@ -72,6 +72,8 @@ final class GlanceTerminalHost: NSObject {
     /// A `tell` is going onto the panel (its reply event isn't a new reply's).
     private var showingTell = false
     private weak var keyController: GlancePaneOwner?
+    /// The pet asked for Glance while Studio was behind.
+    private var opensCard = false
     private var slots: [Weak<GlancePaneSlot>] = []
     // The editor chat (Razor Code tabs): Glance's headless sessions, the transcript shown, and how sends route.
     private let chats = ChatSessions()
@@ -95,10 +97,10 @@ final class GlanceTerminalHost: NSObject {
         startEventServer()
         // Ask Claude's panel opens a note in the To-dos & Notes tab.
         CaptureStore.shared.onOpenNote = { id in _ = CapturesTabController.open(.notes(id), from: NSApp.keyWindow) }
-        // A note opened in the quick note box edits with the Notes page's editor: Markdown and checkboxes.
-        QuickNotePanel.shared.noteEditor = { text in
+        // The quick note box writes with the Notes page's editor: Markdown rendered as it's typed, and checkboxes.
+        QuickNotePanel.shared.noteEditor = { text, minHeight in
             AnyView(LiveMarkdownEditor(placeholder: "Write, paste or think out loud. Markdown works.", text: text,
-                                       minHeight: 120, background: .clear, preview: true) { NSWorkspace.shared.open($0) })
+                                       minHeight: minHeight, background: .clear, preview: true) { NSWorkspace.shared.open($0) })
         }
         let session = GlanceSession(webDirectory: Resources.web)
         self.session = session
@@ -125,7 +127,10 @@ final class GlanceTerminalHost: NSObject {
         }
         session.isLevelListenerVisible = { [weak self] in self?.isFloating ?? false }
         session.onLevel = { level in layout.level(level) }
-        session.onStatus = { status in layout.setStatus(status) }
+        session.onStatus = { status in
+            layout.setStatus(status)
+            PetOrb.shared.panelMode = status.mode
+        }
         // The floating card fits its content, and a short `tell` folds back once it's been read.
         session.onContentHeight = { height in layout.contentHeight = height }
         session.onReplyRead = { layout.replyRead() }
@@ -166,7 +171,20 @@ final class GlanceTerminalHost: NSObject {
             else { self.overlay?.session?.dictationHold(holding) }
         }
         // Orb channel: fn answers the active card (or talks to the orb assistant) instead of dictating.
-        dictation.divert = { OrbChannelHub.shared.voiceDivert() }
+        dictation.divert = {
+            // Before the microphone opens, whoever the hold is for.
+            PetOrb.shared.talk.makeWay()
+            PetVoice.stop()
+            return OrbChannelHub.shared.voiceDivert()
+        }
+        // What the orb and the pet say waits for a reply being read, and is never said into an open microphone.
+        OrbChannelHub.setOtherSpeech { [weak self] in self.map { $0.isNarrating || $0.dictation.isHolding } ?? false }
+        connectCards()
+        PetMessageVoice.pauseReading = { [weak self] on in
+            SessionVoices.dictationHold(on)
+            self?.session?.dictationHold(on)
+            self?.overlay?.session?.dictationHold(on)
+        }
         // The fn monitor also runs while the orb channel is on, without dictating when dictation is off (`shouldStart`
         // is only asked when no divert took the hold).
         let routeAllowed = dictation.shouldStart
@@ -187,7 +205,7 @@ final class GlanceTerminalHost: NSObject {
         session.onShowSettings = { [weak self] section in self?.showSettings(section) }
         session.settings.onSurfacesToggle = { [weak self] in self?.surfacesToggled() }
         applySurfaces()
-        // Meeting nudges: a glowing pill at the top when a meeting starts; one said out loud stops a reply being read.
+        // Meeting nudges: a glowing card when a meeting starts; one said out loud stops a reply being read.
         MeetingNudger.shared.willSpeak = { [weak self] in
             SessionVoices.stopAll()
             self?.session?.stop()
@@ -215,6 +233,10 @@ final class GlanceTerminalHost: NSObject {
         NeedsYouStudio.shared.start()
         // Quick note: ⌃⌥N from any app jots a note into To-dos & Notes.
         QuickNotePanel.shared.registerHotKey()
+        TaskActions.connectQuickNote()
+        TaskSessions.shared.sync()
+        NeedsYouPanel.shared.sync()
+        PetOrb.shared.sync()
         // Tickets: the user's tickets through Claude's tracker connectors, ranked each morning; the morning card's
         // See all opens the page.
         TicketsCard.shared.onSeeAll = { TicketsTabController.open(from: SettingsTabController.frontWindow) }
@@ -241,12 +263,32 @@ final class GlanceTerminalHost: NSObject {
             BrowserTabController.open(url: link.webURL, from: SettingsTabController.frontWindow) != nil
         }
         MeetingNudger.shared.offersRecording = StudioFeatures.shared.isOn(.meetingNotes)
-        // A call Glance didn't start (Zoom, Teams, Slack, a browser) gets a Record pill.
+        // A call Glance didn't start (Zoom, Teams, Slack, a browser) gets a card with Record.
         CallNudger.shared.onRecord = { title, eventID in
             MeetingsTabController.record(title: title, eventID: eventID, from: SettingsTabController.frontWindow)
         }
         CallNudger.shared.isRecording = { MeetingRecorder.shared.isBusy }
         if StudioFeatures.shared.isOn(.meetingNotes) && Prefs.meetingOfferCalls { CallNudger.shared.start() }
+    }
+
+    /// Every notification is one card, in one place: beside the pet, else at the top of the screen.
+    private func connectCards() {
+        let cards = NoticeCards.shared
+        cards.dictation = dictation
+        cards.beside = { PetOrb.shared.beside($0) }
+        cards.isOnPet = { PetOrb.shared.square?.contains($0) == true }
+        cards.isCovered = {
+            NeedsYouPanel.shared.isOpen || PetOrb.shared.box.isOpen || PetOrb.shared.talk.isBusy || PetOrb.shared.talk.caption != nil
+        }
+        cards.sessionName = { [weak self] surface in
+            guard let id = UUID(uuidString: surface).flatMap({ self?.router.link(for: $0)?.sessionID }) else { return nil }
+            let name = SessionName.of(id, task: BoardModel.shared.entries[id]?.task)
+            // It has no name yet: its id says nothing.
+            return name == SessionName.fallback(id, task: nil) ? nil : name
+        }
+        cards.onSmallNews = { PetOrb.shared.smile() }
+        // A thread read, opened or done anywhere drops its card.
+        NotificationHub.shared.onThreadSettled = { cards.settled($0.threadKey) }
     }
 
     private var notificationsStarted = false
@@ -264,7 +306,6 @@ final class GlanceTerminalHost: NSObject {
     func startTickets() {
         let hub = NotificationHub.shared
         hub.start()
-        if hub.onNudge == nil { hub.onNudge = { NudgeStack.shared.show($0) } }
         if hub.onOpen == nil { hub.onOpen = { NoticeRouter.open($0) } }
         let previous = hub.onAction
         hub.onAction = { notice, id in
@@ -286,7 +327,6 @@ final class GlanceTerminalHost: NSObject {
             automationsStarted = true
             let hub = NotificationHub.shared
             hub.start()
-            if hub.onNudge == nil { hub.onNudge = { NudgeStack.shared.show($0) } }
             if hub.onOpen == nil { hub.onOpen = { NoticeRouter.open($0) } }
             let previous = hub.onAction
             hub.onAction = { notice, id in
@@ -342,7 +382,6 @@ final class GlanceTerminalHost: NSObject {
         let hub = NotificationHub.shared
         hub.start()
         hub.isInMeeting = { MeetingNudger.shared.isInMeeting }
-        hub.onNudge = { NudgeStack.shared.show($0) }
         hub.onOpen = { NoticeRouter.open($0) }
         // Reply: the quick-reply panel, for GitHub PR and issue notices and for Slack messages. A Slack reply is written
         // (typed, dictated, changed with Claude) either way; Send needs Claude Code's Slack connector, which the panel
@@ -364,19 +403,10 @@ final class GlanceTerminalHost: NSObject {
             DispatchQueue.main.async { MainActor.assumeIsolated { NotificationHub.shared.repliesChanged() } }
         }
         QuickReplyPanel.shared.onOpen = { NotificationHub.shared.open($0) }
-        // A thread read, opened or done anywhere drops its card.
-        hub.onThreadSettled = { NudgeStack.shared.dismiss(threadKey: $0.threadKey) }
         TerminalNoticeTap.shared.start()
-        // GitHub notifications; it adds its read-sync on top of onThreadSettled above, so it starts after it.
+        // GitHub notifications; it adds its read-sync on top of onThreadSettled (`connectCards`), so it starts after it.
         GitHubNoticeSource.shared.isEnabled = { StudioFeatures.shared.isOn(.notifications) }
         GitHubNoticeSource.shared.start()
-        // The nudge stack's "+N more" opens the page.
-        NotificationCenter.default.addObserver(forName: NudgeStack.showNotifications, object: nil, queue: .main) { _ in
-            MainActor.assumeIsolated {
-                NSApp.activate(ignoringOtherApps: true)
-                NotificationsMenu.shared.show()
-            }
-        }
     }
 
     // MARK: The overlay
@@ -412,6 +442,8 @@ final class GlanceTerminalHost: NSObject {
         if surfaces.overlay {
             let overlay = self.overlay ?? makeOverlay()
             self.overlay = overlay
+            overlay.showsOrb = !PetOrb.shared.isShown
+            overlay.onStatus = { PetOrb.shared.panelMode = $0 }
             overlay.start()
             session?.settings.onEditorsToggle = { [weak overlay] _ in overlay?.editorsSettingChanged() }
             session?.settings.onTerminalsToggle = { [weak overlay] _ in overlay?.terminalsSettingChanged() }
@@ -473,10 +505,13 @@ final class GlanceTerminalHost: NSObject {
         chatTranscriptEvent(event)
         FixJobs.shared.transcript(event)
         if event.kind == .done { claudeTurnFinished(file: event.file) }
+        // The user answered it there: a card saying it waits, or is done, is out of date.
+        else if let surface = router.surface(forTranscript: event.file) { NoticeCards.shared.seen(surface: surface.uuidString) }
         // A finished turn in a folder the user isn't looking at goes to the Notifications inbox.
         if event.kind == .done, StudioFeatures.shared.isOn(.notifications), let cwd = event.cwd,
            !(NSApp.isActive && router.focusedPwd == cwd) {
-            NotificationHub.shared.post(TerminalNotices.finished(cwd: cwd, at: Date()))
+            NotificationHub.shared.post(TerminalNotices.finished(
+                surface: router.surface(forTranscript: event.file)?.uuidString, cwd: cwd, at: Date()))
         }
         // Tickets: a turn that names a ticket (in its prompts or its branch) is a session signal.
         if event.kind == .done, StudioFeatures.shared.isOn(.tickets) {
@@ -754,7 +789,7 @@ final class GlanceTerminalHost: NSObject {
     /// The Terminal side bar's History › View as Threads: brings the project's editor tab to the front and shows the
     /// session's conversation in its chat, one collapsible thread per prompt. Typing there resumes the session.
     func showHistoryThreads(sessionID: String, folder: String) {
-        guard let editor = GlanceTabHost.controllers(kind: EditorKind.studio.rawValue).first(where: { $0.tabKey == folder }),
+        guard let editor = GlanceTabHost.controllers(kind: RazorWindowController.kind).first(where: { $0.tabKey == folder }),
               let window = editor.window else { return }
         window.makeKeyAndOrderFront(nil)
         window.tabGroup?.selectedWindow = window
@@ -840,12 +875,9 @@ final class GlanceTerminalHost: NSObject {
         var notice = ChannelNotices.message(id: "orb-" + UUID().uuidString, label: channel.label,
                                             surface: channel.surface, cwd: channel.projectDir,
                                             title: TellCard.headline(markdown), body: nil, date: Date())
-        notice.meta[Self.openCardMeta] = "1"
+        notice.meta[ChannelNotices.openCardMeta] = "1"
         NotificationHub.shared.post(notice)
     }
-
-    /// A notice's `meta` key: its Open shows Glance's card (a `tell` made while Studio was behind).
-    static let openCardMeta = "glanceCard"
 
     /// Opens Glance's card in the key window (or its side bar), once the window a notice's Open focused is key.
     func showCard() {
@@ -910,6 +942,7 @@ final class GlanceTerminalHost: NSObject {
         guard controller.window?.isKeyWindow == true else { return }
         TabSidebarModel.shared.visit(folder: controller.glanceDirectory)
         keyController = controller
+        openCardIfAsked()
         if controller is BaseTerminalController || controller is any EditorTab {
             HomeTabs.recordProject(from: controller.glanceDirectory) // Home's Recent list
         }
@@ -919,6 +952,7 @@ final class GlanceTerminalHost: NSObject {
         dictation.latestCwd = pwd
         apply(router.focus(Self.routerFocus(controller)))
         summaryFocusChanged()
+        cardsSeen()
     }
 
     /// What the pane follows for this window: its focused terminal split, nothing for an editor, else its folder.
@@ -933,6 +967,13 @@ final class GlanceTerminalHost: NSObject {
     /// Coming back to Glance Studio means looking at the key window's folder again.
     @objc private func appBecameActive() {
         TabSidebarModel.shared.visit(folder: keyController?.glanceDirectory)
+        cardsSeen()
+    }
+
+    /// The split in front needs no card about it.
+    private func cardsSeen() {
+        guard NSApp.isActive, let surface = (keyController as? BaseTerminalController)?.focusedSurface else { return }
+        NoticeCards.shared.seen(surface: surface.id.uuidString)
     }
 
     @objc private func windowBecameKey(_ notification: Notification) {
@@ -1002,6 +1043,28 @@ final class GlanceTerminalHost: NSObject {
         } else {
             setPaneOpen(!(keyController?.glancePaneOpen ?? false))
         }
+    }
+
+    private func openCardIfAsked() {
+        guard opensCard else { return }
+        opensCard = false
+        showCard()
+    }
+
+    /// The pet's Open Glance: the overlay's panel over the terminal or editor in front, else Studio's own Glance.
+    func openGlance() {
+        if let overlay, Prefs.surfaces.overlay, !NSApp.isActive, overlay.isOverTerminal { return overlay.togglePanel() }
+        if NSApp.isActive, Prefs.surfaces.terminal, TerminalWindowCloser.hasOpenWindows { return togglePane() }
+        guard Prefs.surfaces.terminal else {
+            NSApp.activate(ignoringOtherApps: true)
+            return reopenWithoutTerminal()
+        }
+        opensCard = true // once a window of Studio's is key: `focusChanged`
+        // No window with a Glance took the keyboard: a later one mustn't open it by surprise.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.opensCard = false }
+        NSApp.activate(ignoringOtherApps: true)
+        if !TerminalWindowCloser.hasOpenWindows { (NSApp.delegate as? AppDelegate)?.newWindow(nil) }
+        if keyController?.window?.isKeyWindow == true { openCardIfAsked() }
     }
 
     @objc func playPause() {
@@ -1122,7 +1185,7 @@ final class GlanceTerminalHost: NSObject {
             note.keyEquivalentModifierMask = [.control, .option]
             note.target = self
             file.insertItem(note, at: min(3, file.items.count))
-            // Razor Code's own items; a GS Code tab's VS Code takes these keys first.
+            // Razor Code's own items.
             let save = NSMenuItem(title: "Save", action: Selector(("glanceEditorSave:")), keyEquivalent: "s")
             let open = NSMenuItem(title: "Quick Open…", action: Selector(("glanceEditorQuickOpen:")), keyEquivalent: "p")
             file.insertItem(save, at: min(3, file.items.count))
@@ -1146,6 +1209,7 @@ final class GlanceTerminalHost: NSObject {
             file.insertItem(pull, at: min(4, file.items.count))
             // New Session in New Worktree… (⌥⌘N) under New Editor Tab, while Worktrees is on.
             NewWorktreeMenu.shared.install(in: file, at: file.index(of: editor) + 1)
+            TaskSwitcherMenu.shared.install(in: file, at: file.index(of: editor) + 2)
         }
         // Edit › Cut (⌘X): Ghostty's Edit menu has none, so nothing outside a terminal (fields, the Browser) could cut.
         if let edit = mainMenu.items.first(where: { $0.submenu?.title == "Edit" })?.submenu,

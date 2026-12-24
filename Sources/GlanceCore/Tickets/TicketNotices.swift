@@ -67,14 +67,15 @@ public enum TicketNotices {
   public static func moved(_ move: TicketMove, ticket: Ticket) -> Notice {
     Notice(id: "tickets:move:\(move.id)", source: .tickets, kind: .ticketMoved, title: move.key,
            place: "Moved to \(move.to)", preview: "\(move.reason) · \(ticket.title)", date: move.date,
-           threadKey: threadKey(ticket.id), target: target(ticket), meta: ["ticket": ticket.id, "move": move.id],
+           threadKey: threadKey(ticket.id), target: target(ticket), meta: ["ticket": ticket.id, "move": move.id, "about": ticket.title, "reason": move.reason],
            actions: [button(.undo(move.id), "Undo")])
   }
 
   public static func failed(_ ticket: Ticket, transition: Ticket.Transition, message: String, at date: Date) -> Notice {
     Notice(id: "tickets:failed:\(ticket.id):\(transition.id):\(date.timeIntervalSince1970)", source: .tickets,
            kind: .ticketFailed, title: ticket.key, place: "Couldn't move to \(transition.name)", preview: message,
-           date: date, threadKey: threadKey(ticket.id), target: target(ticket), meta: ["ticket": ticket.id],
+           date: date, threadKey: threadKey(ticket.id), target: target(ticket),
+           meta: ["ticket": ticket.id, "about": ticket.title],
            actions: [button(.retry(transition.id), "Retry"), button(.choose, "Pick status")])
   }
 

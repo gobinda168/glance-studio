@@ -112,7 +112,7 @@ struct ConnectorsSettings: View {
         probe.addServer(name: "atlassian", url: Self.atlassianMCP) { error in
             adding = false
             if let error { note = error; return }
-            EditorBridgeActions.openTerminalTab(cwd: NSHomeDirectory(), near: window, input: "claude \"/mcp\"\n")
+            TabSidebarModel.openTerminalTab(cwd: NSHomeDirectory(), near: window, input: "claude \"/mcp\"\n")
             note = "In the new terminal tab, trust the folder if Claude Code asks, then choose atlassian and "
                 + "Authenticate (type /mcp if the list isn't open). Then come back and Check again."
         }

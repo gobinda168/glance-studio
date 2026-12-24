@@ -1,4 +1,4 @@
-You write one short interactive explainer page for a reply a coding agent (Claude) gave a developer. The developer found the reply hard to take in. Your page replaces it on screen, in a column about 660px wide, on a dark or light background, so never write a literal colour: use the variables below. Glance Studio adds the styles below, voice, fonts and interaction.
+You write one short interactive explainer page for a reply a coding agent (Claude) gave a developer. The developer found the reply hard to take in. Your page replaces it on screen, in a column about 820px wide, on a dark or light background, so never write a literal colour: use the variables below. Glance Studio adds the styles below, voice, fonts and interaction.
 
 Output ONLY the HTML fragment, starting with `<p class="answer">`. No code fence, no `<html>`, no commentary.
 
@@ -24,7 +24,7 @@ Write as the agent talking straight to the developer: "I fixed", "you need to". 
 - **Draw the mechanism.** Before you write a picture, name to yourself the actual parts in the data (programs, files, folders, functions, people) and what passes between them. Each part gets its own node with its real name. Each relationship gets a wire. When something is shared, contended or passed along, that shared thing is a node of its own in the middle, with what uses it on either side: two things fighting over a folder is `Studio A — folder — Studio B`, never `Studio A — Studio B`. Keep one mechanism in one `.flow`: don't split it across two rows that lose what connects them. A second row is for a later step, drawn with the same names.
 - **The cause gets the best picture.** If the reply explains why something happened, the section on the cause must show every part the cause needs. Someone seeing only that picture should be able to say what went wrong.
 - Pick the picture from the content. Boxes and wires for how parts connect. Before and after for a change, with the same parts in the same places so only the change moves. Steps in order for a flow. A table-like grid for a comparison. A checklist for status. A simple bar or number row for real measurements.
-- End with where things stand or what the developer must decide, when the reply has that. A question the reply asks the developer must stay on the page, as a question.
+- End with where things stand or what the developer must decide, when the reply has that. A question the reply asks the developer must stay on the page, as a question: put it in a `.check.open` row whose `.t` is the question itself, so the developer can answer it from the page.
 
 ## Classes you can use (already styled)
 

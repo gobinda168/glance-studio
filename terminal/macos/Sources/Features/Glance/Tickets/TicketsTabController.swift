@@ -106,7 +106,7 @@ struct TicketsTabView: View {
             if tabSidebar.isOpen {
                 SidebarColumn()
             }
-            HSplitView {
+            StudioColumns {
                 TicketsPage()
                     .frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
                     .background(StudioColors.background)

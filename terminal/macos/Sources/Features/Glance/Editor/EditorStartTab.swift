@@ -37,7 +37,7 @@ final class EditorStartTab: NSWindowController, NSWindowDelegate, GlanceTabContr
     func openProject(_ folder: String) {
         let root = SessionMatch.normalize(folder, home: NSHomeDirectory())
         let parent = window
-        EditorTabs.open(EditorTabs.preferredKind, root: root, from: parent)
+        EditorTabs.open(root: root, from: parent)
         HomeTabs.recordProject(from: root)
         parent?.performClose(nil)
     }

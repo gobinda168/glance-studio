@@ -19,11 +19,20 @@
     raf = mode === "speaking" || amp > .002 ? requestAnimationFrame(tick) : 0;
     if (!raf) { body.style.transform = ""; last = 0; }
   }
+  // Its rings and glow cost 7% of a core for as long as they move: still while idle, and 45 seconds into anything that
+  // goes on (the pet's `restAfter`). The voice's own modes keep moving.
+  let restAt = 0;
+  function rest() {
+    clearTimeout(restAt);
+    orb.classList.toggle("rest", mode === "idle");
+    if (!["idle", "speaking", "listening"].includes(mode)) restAt = setTimeout(() => orb.classList.add("rest"), 45000);
+  }
+  rest();
   const wake = () => { if (!raf) raf = requestAnimationFrame(tick); };
 
   window.glanceOrb = {
     // The orb channel's `working` looks like thinking; the other new modes have their own look (orb.html).
-    state(next) { mode = next; orb.dataset.mode = next === "working" ? "thinking" : next; wake(); },
+    state(next) { mode = next; orb.dataset.mode = next === "working" ? "thinking" : next; rest(); wake(); },
     level(x) { level = x; levelAt = performance.now(); wake(); },
     open(on) { orb.classList.toggle("open", on); },
   };

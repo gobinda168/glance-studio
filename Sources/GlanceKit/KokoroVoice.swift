@@ -22,13 +22,31 @@ final class KokoroVoice {
     _ = try await loaded()
   }
 
-  /// One paragraph as playable 24 kHz buffers. Long text is chunked inside FluidAudio.
-  func audio(for text: String, voice: String) async throws -> [AVAudioPCMBuffer] {
+  /// One paragraph as playable 24 kHz buffers, and what the lips do meanwhile. Long text is chunked inside FluidAudio.
+  func audio(for text: String, voice: String) async throws -> (buffers: [AVAudioPCMBuffer], lips: PetLips?) {
     idle.begin()
     defer { idle.end() }
     let result = try await loaded().synthesizeDetailed(text: text, voice: voice)
-    return AudioBuffers.make(floats: result.samples, sampleRate: Double(result.sampleRate))
+    return (AudioBuffers.make(floats: result.samples, sampleRate: Double(result.sampleRate)), Self.lips(result))
   }
+
+  /// Nil when the sounds' lengths don't add up to the audio: the loudness moves the mouth then.
+  private static func lips(_ result: KokoroAneSynthesisResult) -> PetLips? {
+    let frames = result.predictedDurations.map(Int.init)
+    guard !sounds.isEmpty, result.acousticFrames > 0, frames.count == result.inputIds.count,
+          frames.reduce(0, +) == result.acousticFrames else { return nil }
+    return PetLips(sounds: result.inputIds.map { sounds[$0] ?? "" }, frames: frames,
+                   frame: result.durationSeconds / Double(result.acousticFrames))
+  }
+
+  /// Kokoro's sounds by their number, from the model's own list. Read once it has loaded, so the file is there.
+  private static let sounds: [Int32: String] = {
+    guard let cache = try? TtsCacheDirectory.ensure(),
+          let data = try? Data(contentsOf: cache.appendingPathComponent("Models/kokoro-82m-coreml/ANE/vocab.json")),
+          let file = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [:] }
+    let numbers = (file["vocab"] as? [String: Any] ?? file).compactMapValues { ($0 as? NSNumber)?.int32Value }
+    return Dictionary(numbers.map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+  }()
 
   /// A short preview as a WAV file's bytes.
   func wav(for text: String, voice: String) async throws -> Data {

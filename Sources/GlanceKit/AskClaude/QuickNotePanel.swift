@@ -12,6 +12,18 @@ import SwiftUI
 /// Open note… in the header loads an existing note into the box to edit there (saved as it's typed), in the editor
 /// Studio hands over (`noteEditor`: Markdown and checkboxes, as on the Notes page). Designed in the replica's
 /// `quicknote` module.
+/// Quick Note's Task side, handed over by the app: whether there is one, the projects a task can have, and adding it.
+public struct QuickNoteTasks {
+  let isOn: @MainActor () -> Bool
+  let projects: @MainActor () -> [String]
+  let add: @MainActor (_ text: String, _ project: String?, _ source: String?) throws -> Void
+
+  public init(isOn: @escaping @MainActor () -> Bool, projects: @escaping @MainActor () -> [String],
+              add: @escaping @MainActor (String, String?, String?) throws -> Void) {
+    self.isOn = isOn; self.projects = projects; self.add = add
+  }
+}
+
 @MainActor
 public final class QuickNotePanel {
   public static let shared = QuickNotePanel()
@@ -24,10 +36,16 @@ public final class QuickNotePanel {
   private static let originKey = "glance.quicknote.origin"
   private static let hotKeySignature = OSType(0x474C_514E) // 'GLQN'
 
-  /// The editor for a note opened in the box, from the app (its live Markdown editor); a plain text box without one.
-  public var noteEditor: (@MainActor (Binding<String>) -> AnyView)? {
+  /// The box's editor, from the app (its live Markdown editor, at least the given height); a plain text box without one.
+  public var noteEditor: (@MainActor (Binding<String>, CGFloat) -> AnyView)? {
     get { model.noteEditor }
     set { model.noteEditor = newValue }
+  }
+
+  /// The box also takes a task: a Note | Task switch, and ⌃⌥N again flips it. The last one used is kept.
+  public var tasks: QuickNoteTasks? {
+    get { model.tasks }
+    set { model.tasks = newValue }
   }
 
   private let model = QuickNoteModel()
@@ -69,6 +87,7 @@ public final class QuickNotePanel {
   /// Opens the box, empty, on New note; already open, it just takes the keyboard again.
   public func show() {
     if let panel, panel.isVisible, !closing {
+      if model.hasTasks, panel.isKeyWindow, model.editing == nil { model.isTask.toggle() }
       panel.makeKeyAndOrderFront(nil)
       model.focusRequest += 1
       return
@@ -87,6 +106,17 @@ public final class QuickNotePanel {
         guard let self, !self.closing else { return }
         withAnimation(QuickReplyPanel.arrival) { self.model.visible = true }
       }
+    }
+  }
+
+  /// Opens it for a task ("New task" on the board).
+  public func showTask() {
+    model.isTask = true
+    if let panel, panel.isVisible, !closing {
+      model.open(nil)
+      panel.makeKeyAndOrderFront(nil)
+    } else {
+      show()
     }
   }
 
@@ -116,13 +146,15 @@ public final class QuickNotePanel {
     let text = model.text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !text.isEmpty, model.phase != .saved else { return }
     do {
-      if let id = model.destination {
+      if model.takesTask {
+        try model.tasks?.add(text, model.project, model.source)
+      } else if let id = model.destination {
         try CaptureStore.shared.appendToNote(id, text: text, source: model.source)
       } else {
         try CaptureStore.shared.addNote(title: "", text: text, source: model.source)
       }
     } catch {
-      model.error = "Couldn't save the note: \(error.localizedDescription)"
+      model.error = "Couldn't save the \(model.takesTask ? "task" : "note"): \(error.localizedDescription)"
       return
     }
     model.error = nil
@@ -374,11 +406,24 @@ final class QuickNoteModel: ObservableObject {
   @Published var menuMode = MenuMode.destination
   /// The note opened in the box (Open note…), edited in place; nil: a new quick note.
   @Published var editing: UUID?
-  var noteEditor: (@MainActor (Binding<String>) -> AnyView)?
+  var noteEditor: (@MainActor (Binding<String>, CGFloat) -> AnyView)?
 
   enum MenuMode { case destination, open }
   @Published var error: String?
   @Published var visible = false
+  var tasks: QuickNoteTasks?
+  var hasTasks: Bool { tasks?.isOn() == true }
+  /// The Task side is chosen; `takesTask` is whether the box is one now (the feature on, no note opened in it).
+  @Published var isTask = UserDefaults.standard.bool(forKey: QuickNoteModel.isTaskKey) {
+    didSet { UserDefaults.standard.set(isTask, forKey: Self.isTaskKey); menuOpen = false }
+  }
+  var takesTask: Bool { isTask && hasTasks && editing == nil }
+  /// The task's project, a main checkout's path; kept for the next one.
+  @Published var project = UserDefaults.standard.string(forKey: QuickNoteModel.projectKey) {
+    didSet { UserDefaults.standard.set(project, forKey: Self.projectKey) }
+  }
+  private static let isTaskKey = "glance.quicknote.task"
+  private static let projectKey = "glance.quicknote.project"
   /// Bumped to put the keyboard back in the text box.
   @Published var focusRequest = 0
   /// The card's width, and the text box's height when the user has dragged it (nil: it follows the text, 3 to 10
@@ -647,9 +692,9 @@ struct QuickNoteCard: View {
     .animation(.easeOut(duration: 0.12), value: resizeHover)
     .animation(.easeOut(duration: 0.12), value: cardHover)
     .shadow(color: GlanceColor.rgb(0x1A0F0A).opacity(0.34), radius: 22, y: 10)
-    .onAppear { focused = true }
-    .onChange(of: model.focusRequest) { focused = true }
-    .onChange(of: model.visible) { if model.visible { focused = true } }
+    .onAppear { focusBox() }
+    .onChange(of: model.focusRequest) { focusBox() }
+    .onChange(of: model.visible) { if model.visible { focusBox() } }
     .onChange(of: model.text) { if model.phase == .discard { model.phase = .edit } }
     .accessibilityElement(children: .contain)
     .accessibilityLabel(model.editingNote.map { "Note: \($0.displayTitle)" } ?? "Quick note")
@@ -679,9 +724,13 @@ struct QuickNoteCard: View {
           .lineLimit(1)
           .layoutPriority(-1)
       } else {
-        Text("Quick note")
-          .font(GlanceFont.sans(13, .semibold))
-          .foregroundStyle(GlanceColor.ink)
+        if model.hasTasks {
+          NoteOrTask(isTask: $model.isTask)
+        } else {
+          Text("Quick note")
+            .font(GlanceFont.sans(13, .semibold))
+            .foregroundStyle(GlanceColor.ink)
+        }
         if let source = model.source {
           Text("from \(source)")
             .font(GlanceFont.sans(12))
@@ -690,9 +739,9 @@ struct QuickNoteCard: View {
         }
       }
       Spacer(minLength: 8)
-      OpenNoteChip(model: model)
+      if !model.takesTask { OpenNoteChip(model: model) }
       KeyCap("⌃⌥N")
-        .help("Opens from any app")
+        .help(model.hasTasks ? "Opens from any app; again flips Note and Task" : "Opens from any app")
       CloseButton(action: actions.close)
     }
     .padding(.leading, 14)
@@ -738,7 +787,7 @@ struct QuickNoteCard: View {
     let body = model.editingBody
     return ScrollView(.vertical) {
       if let editor = model.noteEditor {
-        editor(body)
+        editor(body, boxHeight)
       } else {
         TextEditor(text: body)
           .font(GlanceFont.sans(13))
@@ -756,7 +805,43 @@ struct QuickNoteCard: View {
     .accessibilityLabel("Note")
   }
 
-  private var quickField: some View {
+  /// The keyboard goes to the box: Studio's Markdown editor is an AppKit text view, which SwiftUI focus can't reach.
+  private func focusBox() {
+    guard model.noteEditor != nil else { focused = true; return }
+    guard model.editing == nil else { return }  // an opened note focuses itself once it's on screen
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { MainActor.assumeIsolated { model.focusEditor?() } }
+  }
+
+  /// A new quick note: Studio's Markdown editor, rendered as it's typed (lists, headings, checkboxes), else a plain box.
+  @ViewBuilder private var quickField: some View {
+    if let editor = model.noteEditor { markdownQuickField(editor) } else { plainQuickField }
+  }
+
+  private func markdownQuickField(_ editor: @MainActor (Binding<String>, CGFloat) -> AnyView) -> some View {
+    let shape = RoundedRectangle(cornerRadius: Self.innerRadius, style: .continuous)
+    return ScrollView(.vertical) {
+      editor($model.text, boxHeight)
+    }
+    .scrollIndicators(.automatic)
+    // The text's height sizes the box between 3 and 10 lines, measured as in the plain box (the editor's inset aside).
+    .background(alignment: .topLeading) {
+      Text(model.text.isEmpty ? " " : model.text + " ")
+        .font(GlanceFont.sans(13))
+        .lineSpacing(3)
+        .padding(.horizontal, 14)
+        .fixedSize(horizontal: false, vertical: true)
+        .hidden()
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { textHeight = $0 + 8 }
+    }
+    .frame(height: boxHeight + 16)
+    .background(shape.fill(GlanceColor.solid.opacity(0.86)))
+    .clipShape(shape)
+    .overlay(shape.strokeBorder(Color.primary.opacity(0.12), lineWidth: 1))
+    .disabled(model.phase == .saved)
+    .accessibilityLabel("Note")
+  }
+
+  private var plainQuickField: some View {
     let shape = RoundedRectangle(cornerRadius: Self.innerRadius, style: .continuous)
     let height = boxHeight
     return ZStack(alignment: .topLeading) {
@@ -823,7 +908,7 @@ struct QuickNoteCard: View {
     HStack(spacing: 6) {
       switch model.phase {
       case .discard:
-        Text("Discard this note?")
+        Text(model.takesTask ? "Discard this task?" : "Discard this note?")
           .font(GlanceFont.sans(13, .medium))
           .foregroundStyle(GlanceColor.ink)
           .padding(.leading, 6)
@@ -833,11 +918,11 @@ struct QuickNoteCard: View {
           model.focusRequest += 1
         }
         KeyCap("Esc")
-        GlanceButton("Discard", style: .secondary, label: "Discard the note", height: 28, cornerRadius: 6,
+        GlanceButton("Discard", style: .secondary, label: model.takesTask ? "Discard the task" : "Discard the note", height: 28, cornerRadius: 6,
                      action: actions.close)
       case .saved:
         Label {
-          Text(model.destinationNote.map { "Added to \($0.displayTitle)" } ?? "Saved to Notes")
+          Text(model.takesTask ? "Added to the Inbox" : model.destinationNote.map { "Added to \($0.displayTitle)" } ?? "Saved to Notes")
             .lineLimit(1)
         } icon: {
           Image(systemName: "checkmark.circle.fill")
@@ -848,17 +933,72 @@ struct QuickNoteCard: View {
         .frame(height: 28)
         Spacer(minLength: 0)
       case .edit:
-        DestinationChip(model: model)
+        if model.takesTask { ProjectChip(model: model) } else { DestinationChip(model: model) }
         Spacer(minLength: 8)
         GlanceButton("Cancel", style: .quiet, label: "Cancel (Esc)", height: 28, cornerRadius: 6,
                      action: actions.cancel)
         KeyCap("⌘↩")
-        GlanceButton("Save", style: .primary, label: "Save the note", height: 28, cornerRadius: 6,
+        GlanceButton(model.takesTask ? "Add task" : "Save", style: .primary, label: model.takesTask ? "Add the task" : "Save the note", height: 28, cornerRadius: 6,
                      action: actions.save)
           .disabled(!model.canSave)
-          .help("Save (⌘↩)")
+          .help(model.takesTask ? "Add task (⌘↩)" : "Save (⌘↩)")
       }
     }
+  }
+}
+
+/// Note | Task in the header; ⌃⌥N flips it too.
+private struct NoteOrTask: View {
+  @Binding var isTask: Bool
+
+  var body: some View {
+    HStack(spacing: 2) {
+      side("Note", task: false)
+      side("Task", task: true)
+    }
+    .padding(2)
+    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(0.07)))
+  }
+
+  private func side(_ title: String, task: Bool) -> some View {
+    let on = isTask == task
+    return Button { isTask = task } label: {
+      Text(title)
+        .font(GlanceFont.sans(12, on ? .semibold : .medium))
+        .foregroundStyle(on ? GlanceColor.ink : GlanceColor.muted)
+        .padding(.horizontal, 10)
+        .frame(height: 20)
+        .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(on ? GlanceColor.solid : .clear))
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .focusEffectDisabled()
+    .help("⌃⌥N flips Note and Task")
+    .accessibilityAddTraits(on ? .isSelected : [])
+  }
+}
+
+/// The task's project: a plain menu of the repositories Glance knows, by folder name.
+private struct ProjectChip: View {
+  @ObservedObject var model: QuickNoteModel
+
+  var body: some View {
+    let projects = model.tasks?.projects() ?? []
+    let name = model.project.map { URL(fileURLWithPath: $0).lastPathComponent }
+    Menu {
+      Button("No project") { model.project = nil }
+      if !projects.isEmpty { Divider() }
+      ForEach(projects, id: \.self) { path in
+        Button(URL(fileURLWithPath: path).lastPathComponent) { model.project = path }
+      }
+    } label: {
+      Label(name ?? "No project", systemImage: "folder").font(GlanceFont.sans(12, .medium))
+    }
+    .menuStyle(.borderlessButton)
+    .fixedSize()
+    .foregroundStyle(GlanceColor.muted)
+    .help("The task's project")
+    .accessibilityLabel("Project: \(name ?? "none")")
   }
 }
 

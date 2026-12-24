@@ -27,7 +27,7 @@ import Testing
     let (id, effects) = book.nudge(session: 1, callID: "c1", title: "Deploy?", body: nil, actions: ["Ship", "Later"],
                                    wait: 300, now: t0)
     #expect(effects.isEmpty)
-    #expect(book.active?.id == id)
+    #expect(book.cards.map(\.id) == [id])
     let answered = book.answer(id, .action("Ship"), via: .click)
     #expect(answered.first == .reply(1, callID: "c1", value: ["id": .string(id), "action": "Ship", "via": "click"],
                                      isError: false))
@@ -130,7 +130,7 @@ import Testing
     let id = book.permission(session: 1, request: request, now: t0)!
     book.discard(id)
     #expect(book.cards.isEmpty)
-    #expect(book.active == nil)
+    #expect(book.cards.isEmpty)
   }
 
   @Test func aSessionCannotCheckOrDismissItsPermissionCard() {
@@ -183,6 +183,12 @@ import Testing
     #expect(book.session(handle: "glance 2") == nil)
   }
 
+  @Test func aNudgeIsNoQuestion() {
+    var book = book()
+    _ = book.nudge(session: 1, callID: "n", title: "Done", body: nil, actions: ["Open PR"], wait: 300, now: t0)
+    #expect(book.orbState(now: t0) == nil)
+  }
+
   @Test func theOrbShowsTheMostUrgentState() {
     var book = book()
     book.open(.init(id: 2, label: "web", projectDir: nil, surface: nil, channel: false, assistant: false, now: t0))
@@ -197,17 +203,6 @@ import Testing
     _ = book.status(session: 2, callID: "d", state: .idle, caption: nil, now: at(9))
     #expect(book.orbState(now: at(9)) == nil)
     #expect(book.sessions[2]?.caption == "Build")
-  }
-
-  @Test func nextCyclesTheActiveCard() {
-    var book = book()
-    let (a, _) = book.ask(session: 1, callID: "c1", question: "A", choices: [], allowText: true, wait: 300, now: t0)
-    let (b, _) = book.ask(session: 1, callID: "c2", question: "B", choices: [], allowText: true, wait: 300, now: at(1))
-    #expect(book.active?.id == a)
-    book.next()
-    #expect(book.active?.id == b)
-    book.next()
-    #expect(book.active?.id == a)
   }
 
   @Test func labelsAndSpokenQuestions() {

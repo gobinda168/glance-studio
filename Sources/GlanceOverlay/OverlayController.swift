@@ -53,6 +53,12 @@ public final class OverlayController: NSObject {
   private var orb: OrbWindow!
   private var statusItem: NSStatusItem?
   private var running = false
+  /// Off while Studio's pet is on screen: one floating orb is enough.
+  public var showsOrb = true {
+    didSet { if showsOrb != oldValue { updateVisibility() } }
+  }
+  /// The panel's mode (`PanelStatus.mode`), for the pet's face.
+  public var onStatus: ((String) -> Void)?
 
   /// A reply is on screen and hasn't been dismissed.
   private var wantsVisible = false
@@ -109,7 +115,10 @@ public final class OverlayController: NSObject {
     session.isPanelVisible = { [weak self] in self?.panel.isVisible ?? false }
     session.isLevelListenerVisible = { [weak self] in self?.orb.isVisible ?? false }
     session.onLevel = { [weak self] level in self?.orb.level(level) }
-    session.onStatus = { [weak self] status in self?.orb.setMode(status.mode) }
+    session.onStatus = { [weak self] status in
+      self?.orb.setMode(status.mode)
+      self?.onStatus?(status.mode)
+    }
     session.onReply = { [weak self] reply, significant in
       guard let self else { return }
       self.host.onReply(reply)
@@ -157,6 +166,10 @@ public final class OverlayController: NSObject {
     forcedByHotkey = !docker.isTerminalFront
     updateVisibility()
   }
+
+  /// A terminal or editor the panel can show over is in front.
+  public var isOverTerminal: Bool { running && docker.isTerminalFront }
+  public func togglePanel() { toggle() }
 
   /// The docked terminal's window, so dictation's pill sits above its input; nil unless a terminal is in front.
   public var dictationAnchor: NSRect? { docker.isTerminalFront ? docker.terminalWindowFrame() : nil }
@@ -221,7 +234,7 @@ public final class OverlayController: NSObject {
   private func updateVisibility() {
     guard running else { return }
     let editor = editorWindow
-    if let editor, docker.isTerminalFront {
+    if let editor, docker.isTerminalFront, showsOrb {
       orb.appear(at: orbCenter(in: editor))
     } else {
       orb.disappear()

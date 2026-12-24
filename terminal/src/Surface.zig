@@ -4424,16 +4424,26 @@ fn linkAtPos(
         break :mouse_pin pin;
     };
 
-    // Get our comparison mods
-    const mouse_mods = self.mouseModsWithCapture(self.mouse.mods);
+    // Get our comparison mods. Glance: Caps Lock and Num Lock don't stop a link.
+    const mouse_mods = self.mouseModsWithCapture(self.mouse.mods).withoutLocks();
+
+    // Glance: shift lets go of a program's mouse capture to select text. With
+    // the shift stripped this would look like a plain click on a web address.
+    if (mouse_mods.empty() and !self.mouse.mods.withoutLocks().empty()) return null;
 
     // If we have the proper modifiers set then we can check for OSC8 links.
+    // Glance: with no modifiers, only a web address.
     if (self.config.link_osc8 and
-        mouse_mods.equal(input.ctrlOrSuper(.{})))
+        (mouse_mods.equal(input.ctrlOrSuper(.{})) or mouse_mods.empty()))
     hyperlink: {
         const rac = mouse_pin.rowAndCell();
         const cell = rac.cell;
         if (!cell.hyperlink) break :hyperlink;
+        if (mouse_mods.empty()) {
+            const uri = self.osc8URI(mouse_pin) orelse break :hyperlink;
+            if (!std.ascii.startsWithIgnoreCase(uri, "http://") and
+                !std.ascii.startsWithIgnoreCase(uri, "https://")) break :hyperlink;
+        }
         const sel = terminal.Selection.init(mouse_pin, mouse_pin, false);
         return .{ .action = ._open_osc8, .selection = sel };
     }

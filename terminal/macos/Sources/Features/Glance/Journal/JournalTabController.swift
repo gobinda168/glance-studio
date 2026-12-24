@@ -66,7 +66,7 @@ struct JournalTabView: View {
             if tabSidebar.isOpen {
                 SidebarColumn()
             }
-            HSplitView {
+            StudioColumns {
                 JournalPage()
                     .frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
                     .background(StudioColors.background)

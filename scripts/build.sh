@@ -8,7 +8,7 @@ identity="Glance Local Signing"
 
 # A self-signed code-signing certificate in the login keychain. It never leaves this Mac.
 # macOS ties Accessibility, Microphone and Keychain "Always Allow" to the app's signing identity; scripts/sign-app.sh
-# signs every build with this one, so the grants survive rebuilds.
+# signs builds with this one (unless this Mac has a Developer ID), so the grants survive rebuilds.
 make_identity() {
   if security find-certificate -c "$identity" >/dev/null 2>&1; then echo "\"$identity\" already exists"; return; fi
   tmp="$(mktemp -d)"

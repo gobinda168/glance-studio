@@ -282,7 +282,7 @@ struct SessionHistorySection: View {
 
     private func resume(_ entry: GlanceKit.HistoryEntry) {
         guard !gone.contains(entry.id) else { return }
-        EditorBridgeActions.openTerminalTab(cwd: entry.cwd, near: window, input: "claude --resume \(entry.id)\n")
+        TabSidebarModel.openTerminalTab(cwd: entry.cwd, near: window, input: "claude --resume \(entry.id)\n")
     }
 
     /// The editor tab whose chat can show a session's threads: the listed project's.
@@ -292,7 +292,7 @@ struct SessionHistorySection: View {
 
     private var editorOpen: Bool {
         guard let editorRoot else { return false }
-        return GlanceTabHost.controllers(kind: EditorKind.studio.rawValue).contains { $0.tabKey == editorRoot }
+        return GlanceTabHost.controllers(kind: RazorWindowController.kind).contains { $0.tabKey == editorRoot }
     }
 
     private func viewThreads(_ entry: GlanceKit.HistoryEntry) {

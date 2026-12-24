@@ -88,7 +88,7 @@ struct WorktreePage: View {
             }
             ForEach(group.files, id: \.path) { file in
                 Button {
-                    EditorTabs.open(.razor, root: tree.path, from: window)?.openFile(file.path, line: nil, column: nil)
+                    EditorTabs.open(root: tree.path, from: window)?.openFile(file.path, line: nil, column: nil)
                 } label: {
                     HStack(spacing: 8) {
                         Text(file.status).font(.system(size: 11, design: .monospaced)).foregroundStyle(StudioColors.muted)
@@ -171,10 +171,9 @@ struct WorktreePage: View {
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         let worktree = tree.path
-        let branch = tree.branch
-        let mainRoot = repo.main
-        run({ WorktreeActions.remove(worktree: worktree, branch: branch, mainRoot: mainRoot) }) { failure in
-            message = failure?.message
+        let folder = repo.repo
+        run({ WorktreeBook.removeMerged(worktree, repo: folder) }) { failure in
+            message = failure?.line(tree.name)
             // A page for a removed worktree is of no use; on a failure it stays so the message can be read.
             if failure == nil { window?.close() }
         }

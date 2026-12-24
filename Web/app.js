@@ -44,6 +44,7 @@ function configureMermaid(theme) {
     securityLevel: "strict",
     theme: "base",
     fontFamily: '"JetBrains Mono", ui-monospace, monospace',
+    themeCSS: glanceMindmapCSS(c),
     themeVariables: {
       darkMode: theme === "dark",
       background: "transparent",

@@ -6,6 +6,8 @@ import SwiftUI
 /// `BoardModel`. The model runs only while this page is really on screen.
 struct CommandPage: View {
     @ObservedObject private var model = BoardModel.shared
+    @ObservedObject private var features = StudioFeatures.shared
+    @ObservedObject private var catchUp = CatchMeUp.shared
     @StateObject private var keys = BoardKeyMonitor()
     @State private var window: NSWindow?
     @State private var watching = false
@@ -13,6 +15,9 @@ struct CommandPage: View {
     var body: some View {
         GeometryReader { page in
             VStack(spacing: 0) {
+                if features.tasksOn {
+                    if catchUp.isOpen { CatchMeUpPage(model: model, window: window) } else { TaskBoardPage(model: model, window: window) }
+                } else {
                 CommandHeader(model: model, window: window)
                 if model.loaded && model.cards.isEmpty {
                     BoardEmpty(window: window)
@@ -33,7 +38,8 @@ struct CommandPage: View {
                         }
                     }
                 }
-                if page.size.width >= 700 { BoardKeyLegend() }
+                }
+                if page.size.width >= 700, !(features.tasksOn && catchUp.isOpen) { BoardKeyLegend(tasks: features.tasksOn, map: model.page == .map) }
             }
             .frame(width: page.size.width, height: page.size.height)
             // The keys work only with nothing else focused, and SwiftUI's taps don't take the focus from the side pane or a
@@ -275,25 +281,39 @@ private struct BoardLaneView: View {
 
 /// The board's keys, in the replica's `.cx-keys`. Shown only where the page is wide enough.
 private struct BoardKeyLegend: View {
+    let tasks: Bool
+    let map: Bool
+
+    @ViewBuilder private var sessionKeys: some View {
+        BoardKey("n"); Text("next that needs you")
+        BoardKey("j"); BoardKey("k"); Text("move")
+        BoardKey("↵"); Text("open")
+        BoardKey("r"); Text("reply")
+        BoardKey("1"); Text("–"); BoardKey("4"); Text("lanes")
+    }
+
     var body: some View {
         HStack(spacing: 5) {
-            BoardKey("n"); Text("next that needs you")
-            BoardKey("j"); BoardKey("k"); Text("move")
-            BoardKey("↵"); Text("open")
-            BoardKey("r"); Text("reply")
-            BoardKey("1"); Text("–"); BoardKey("4"); Text("lanes")
+            if tasks {
+                BoardKey("↵"); Text("peek")
+                BoardKey("o"); Text("open")
+                BoardKey("r"); Text("reply")
+                BoardKey("n"); Text("next that needs you")
+                BoardKey("m"); Text(map ? "board" : "map")
+            } else { sessionKeys }
         }
         .font(.studio(11.5))
         .foregroundStyle(StudioColors.muted)
         .frame(maxWidth: .infinity)
         .padding(10)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Keys: n next that needs you, j and k move, return opens, r replies, 1 to 4 pick a lane")
+        .accessibilityLabel(tasks ? "Keys: return peeks, o opens and leaves Command, r replies, n next that needs you, m \(map ? "board" : "map")"
+            : "Keys: n next that needs you, j and k move, return opens, r replies, 1 to 4 pick a lane")
     }
 }
 
 /// A key cap at 11 pt, the floor for text (the shared `Kbd` is 10.5).
-private struct BoardKey: View {
+struct BoardKey: View {
     let key: String
     init(_ key: String) { self.key = key }
 

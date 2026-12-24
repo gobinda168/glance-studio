@@ -13,17 +13,10 @@ import { lastReply } from "./core/transcript";
 import { Narrator, Segment, VoiceChoice } from "./narrator";
 import { GlanceFloat, GlanceView, PageHost, PageMessage } from "./panel";
 import { readTail, SessionEvent, TranscriptWatcher } from "./watcher";
-import { activateEmbedded } from "./embedded/embedded";
 
 const KEY_SECRET = "glance.elevenLabsKey";
 
 export function activate(context: vscode.ExtensionContext) {
-  // Glance Studio's editor tab: the native Glance pane is beside VS Code, so no panel or voice here.
-  const bridgeSocket = process.env.GLANCE_BRIDGE;
-  if (bridgeSocket) {
-    activateEmbedded(context, bridgeSocket);
-    return;
-  }
   const glance = new Glance(context);
   context.subscriptions.push({ dispose: () => glance.dispose() });
 }

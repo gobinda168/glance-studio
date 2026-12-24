@@ -408,15 +408,10 @@ struct DotButton: View {
 /// The canvas's spinner (`.spin`): a teal arc turning once every 0.9 s; still under Reduce Motion.
 struct Spinner: View {
     var size: CGFloat = 15
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var turning = false
 
     var body: some View {
-        StudioIcon(.spinner, size: size)
-            .foregroundStyle(StudioColors.tealInk)
-            .rotationEffect(.degrees(turning ? 360 : 0))
-            .animation(reduceMotion ? nil : .linear(duration: 0.9).repeatForever(autoreverses: false), value: turning)
-            .onAppear { turning = true }
+        Looping(loop: .turn, period: 0.9) { StudioIcon(.spinner, size: size).foregroundStyle(StudioColors.tealInk) }
+            .frame(width: size, height: size)
             .accessibilityHidden(true)
     }
 }

@@ -9,6 +9,8 @@ public enum ExplainerBridge {
     case beat(index: Int, top: Double)
     case play(index: Int)
     case ask(title: String)
+    /// The open question a page shows (a `.check.open` row) was clicked: the user wants to answer it.
+    case reply(question: String)
     case open(path: String)
   }
 
@@ -39,11 +41,19 @@ public enum ExplainerBridge {
     case "ask":
       guard let title = body["title"] as? String, !title.isEmpty else { return nil }
       return .ask(title: String(title.prefix(maxTitle)))
+    case "reply":
+      guard let question = body["question"] as? String, !question.isEmpty else { return nil }
+      return .reply(question: String(question.prefix(maxTitle)))
     case "open":
       guard let path = body["path"] as? String, !path.isEmpty, path.count <= maxPath else { return nil }
       return .open(path: path)
     default: return nil
     }
+  }
+
+  /// What answering a question leaves in the composer: the question quoted on one line, then room for the answer.
+  public static func replyText(question: String) -> String {
+    "> " + question.split(whereSeparator: \.isWhitespace).joined(separator: " ") + "\n"
   }
 
   /// What Ask about this leaves in the composer. One line, whatever the heading held.

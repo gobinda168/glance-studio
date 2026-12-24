@@ -17,7 +17,7 @@ struct PullRequestTabView: View {
                 if tabSidebar.isOpen {
                     SidebarColumn()
                 }
-                HSplitView {
+                StudioColumns {
                     content(entry)
                         .frame(minWidth: 300, maxWidth: .infinity, maxHeight: .infinity)
                         .background(StudioColors.background)

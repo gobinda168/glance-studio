@@ -29,7 +29,7 @@ enum NoticeRouter {
         case .terminal(let surface, let cwd):
             focusTerminal(surface: surface, cwd: cwd)
             // A `tell` made while Studio was behind: its card shows.
-            if notice.meta[GlanceTerminalHost.openCardMeta] != nil { GlanceTerminalHost.shared.showCard() }
+            if notice.meta[ChannelNotices.openCardMeta] != nil { GlanceTerminalHost.shared.showCard() }
         case .meeting(_, let joinURL):
             if let joinURL { NSWorkspace.shared.open(joinURL) }
         case .link(let url):
@@ -39,11 +39,12 @@ enum NoticeRouter {
         }
     }
 
-    /// The split the notice came from (by its id), else the first split in `cwd` (or a folder inside it), focused
-    /// in its window and tab. Nothing when it's gone.
+    /// The split the notice came from (by its id), focused in its window, tab and pane. A closed one only beeps:
+    /// another split in its folder is another session. Without an id, the first split in `cwd` (or a folder inside it).
     private static func focusTerminal(surface: String?, cwd: String?) {
-        if let surface, let uuid = UUID(uuidString: surface),
-           let view = (NSApp.delegate as? AppDelegate)?.findSurface(forUUID: uuid) {
+        if let surface {
+            guard let view = UUID(uuidString: surface).flatMap({ (NSApp.delegate as? AppDelegate)?.findSurface(forUUID: $0) })
+            else { return NSSound.beep() }
             return focus(view)
         }
         guard let cwd else { return }
@@ -57,10 +58,18 @@ enum NoticeRouter {
         }
     }
 
-    private static func focus(_ view: Ghostty.SurfaceView) {
-        guard let window = view.window else { return }
+    /// Brings a split to the front: its window tab, its pane, then the keyboard. The window comes from the tab that owns
+    /// the split, as a split that isn't drawn (another pane tab, minimized, behind a zoomed one) is in no window.
+    static func focus(_ view: Ghostty.SurfaceView) {
+        guard let controller = TerminalController.all.first(where: { $0.surfaceTree.contains { $0 === view } }),
+              let window = controller.window else { return }
+        if let zoomed = controller.surfaceTree.zoomed, zoomed.node(view: view) == nil {
+            controller.surfaceTree = SplitTree(root: controller.surfaceTree.root, zoomed: nil)
+        }
+        PaneLayoutModel.show(view, panes: controller.surfaceTree.map(\.id))
         window.tabGroup?.selectedWindow = window
-        window.makeKeyAndOrderFront(nil)
+        // Ordering a tab front in native full screen sends the window off its Space (see StripSwitch).
+        if window.styleMask.contains(.fullScreen) { window.makeKey() } else { window.makeKeyAndOrderFront(nil) }
         Ghostty.moveFocus(to: view)
     }
 }

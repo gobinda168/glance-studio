@@ -3,9 +3,10 @@
 #   scripts/release.sh keys                    → create the Sparkle EdDSA key pair in the login keychain (once)
 #   scripts/release.sh public-key              → print the public key (goes in Info.plist as SUPublicEDKey)
 #   scripts/release.sh export-keys <file>      → back the private key up to a file outside the repo
-#   scripts/release.sh terminal                → build, sign, zip, appcast, DMG, publish
-# Config: scripts/release.env (see release.env.example). Losing the keychain key or the signing certificate strands
-# every installed tester, so run export-keys and keep the file somewhere safe.
+#   scripts/release.sh terminal                → build, sign, DMG, notarize, zip, appcast, publish
+# Config: scripts/release.env (see release.env.example). Signing and notarization need a Developer ID certificate and a
+# saved notary login: see docs/maintainers.md. Losing the Sparkle key strands every installed tester, so run export-keys
+# and keep the file somewhere safe.
 # Releases live in the public source repository (gobinda168/glance-studio): each release's tag is the public snapshot
 # it was built from (scripts/oss-export.sh). LEGACY_RELEASES_REPO, while set, also gets the appcast and DMG, so builds
 # that still check the old feed (0.1.0-beta.17 and earlier read gobinda168/glance-releases) update onto the new one.
@@ -15,8 +16,9 @@ sparkle_version="2.9.6"
 tools="$root/.tools/sparkle-$sparkle_version"
 dmgbuild_version="1.6.5"
 dmgbuild="$root/.tools/dmgbuild-$dmgbuild_version/bin/dmgbuild"
+requested_target="${RELEASE_TARGET:-}" # the command line wins, so a local rehearsal never publishes
 [ -f "$root/scripts/release.env" ] && . "$root/scripts/release.env"
-target="${RELEASE_TARGET:-github}"
+target="${requested_target:-${RELEASE_TARGET:-github}}"
 RELEASES_REPO="${RELEASES_REPO:-gobinda168/glance-studio}"
 
 die() { echo "error: $*" >&2; exit 1; }
@@ -46,7 +48,7 @@ fetch_dmgbuild() {
 
 min_system="15.0"
 oss_dir="${GLANCE_OSS_DIR:-$HOME/Code/glance-studio}"
-certificate="Glance Local Signing"
+notary_profile="glance-notary" # made once with: xcrun notarytool store-credentials glance-notary
 
 configure() {
   slug="$1"
@@ -83,8 +85,12 @@ preflight() {
   if [ -n "$(git -C "$root" status --porcelain --untracked-files=no)" ] && [ -z "${RELEASE_ALLOW_DIRTY:-}" ]; then
     die "uncommitted changes: commit them first, so the build number and commit mean something"
   fi
-  security find-certificate -c "$certificate" >/dev/null 2>&1 \
-    || die "no \"$certificate\" certificate (run: scripts/build.sh signing-identity); releases are never signed ad hoc"
+  developer_id="$(security find-identity -v -p codesigning | awk '/"Developer ID Application: / { print $2; exit }')"
+  [ -n "$developer_id" ] || die "no Developer ID Application certificate (see docs/maintainers.md)"
+  if [ -z "${RELEASE_INSECURE_TEST:-}" ]; then
+    xcrun notarytool history --keychain-profile "$notary_profile" >/dev/null \
+      || die "can't reach Apple's notary service with the \"$notary_profile\" login (see docs/maintainers.md)"
+  fi
   fetch_tools
   fetch_dmgbuild
 }
@@ -101,6 +107,23 @@ published_build() {
     feed="$(cat "$(local_dir)/feed-$slug/appcast.xml" 2>/dev/null || true)"
   fi
   printf '%s' "$feed" | sed -n 's|.*<sparkle:version>\([0-9][0-9]*\)</sparkle:version>.*|\1|p' | sort -n | tail -1
+}
+
+# Apple checks the DMG and issues tickets for it and the app inside. Stapling attaches them, so Gatekeeper opens both
+# without a warning, even offline. Stops the release if Apple or this Mac's Gatekeeper refuses either one.
+notarize() { # <dmg> <app>
+  echo "Notarizing $(basename "$1") (usually a few minutes)…"
+  result="$stage/notary.json"
+  xcrun notarytool submit "$1" --keychain-profile "$notary_profile" --wait --output-format json >"$result" || true
+  if [ "$(plutil -extract status raw "$result" 2>/dev/null)" != Accepted ]; then
+    cat "$result" >&2
+    xcrun notarytool log "$(plutil -extract id raw "$result" 2>/dev/null)" --keychain-profile "$notary_profile" >&2 || true
+    die "Apple did not notarize $1"
+  fi
+  xcrun stapler staple "$1"
+  xcrun stapler staple "$2"
+  spctl --assess --type open --context context:primary-signature "$1" || die "Gatekeeper refuses $1"
+  spctl --assess --type execute "$2" || die "Gatekeeper refuses $2"
 }
 
 write_appcast() { # <file> <version> <build> <url> <signature attributes>
@@ -191,13 +214,16 @@ release_app() {
   mkdir -p "$stage"
   zip="$stage/$file-$version-$build.zip"
   dmg="$stage/$file.dmg"
+  # The installer: the app, an Applications link and an arrow between them (scripts/dmg-settings.py).
+  "$dmgbuild" -s "$root/scripts/dmg-settings.py" -D app="$bundle" -D background="$root/assets/dmg/background.tiff" \
+    "$name" "$dmg" >"$stage/dmgbuild.log" 2>&1 || die "dmgbuild could not make $dmg (see $stage/dmgbuild.log)"
+  codesign --force --sign "$developer_id" --timestamp "$dmg"
+  if [ -z "${RELEASE_INSECURE_TEST:-}" ]; then notarize "$dmg" "$bundle"; fi
+  # After notarizing, so the update carries the stapled app.
   ditto -c -k --keepParent "$bundle" "$zip"
   signature="$("$tools/bin/sign_update" "$zip")" # sparkle:edSignature="…" length="…"
   case "$signature" in *edSignature=*length=*) ;; *) die "sign_update gave no signature: $signature" ;; esac
   write_appcast "$stage/appcast.xml" "$version" "$build" "$(base_url)/$tag/$(basename "$zip")" "$signature"
-  # The installer: the app, an Applications link and an arrow between them (scripts/dmg-settings.py).
-  "$dmgbuild" -s "$root/scripts/dmg-settings.py" -D app="$bundle" -D background="$root/assets/dmg/background.tiff" \
-    "$name" "$dmg" >"$stage/dmgbuild.log" 2>&1 || die "dmgbuild could not make $dmg (see $stage/dmgbuild.log)"
 
   if [ "$target" = github ]; then publish_github "$tag" "$zip" "$stage/appcast.xml" "$dmg"
   else publish_local "$tag" "$zip" "$stage/appcast.xml" "$dmg"; fi

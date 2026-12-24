@@ -5,6 +5,11 @@ import Foundation
 public enum WorktreeActions {
   public struct Failure: Error, Equatable {
     public var message: String
+    /// The folder went; its branch stayed.
+    public var folderIsGone = false
+
+    /// What to tell the user about the worktree `name`.
+    public func line(_ name: String) -> String { folderIsGone ? message : "Kept \(name): \(message)." }
   }
 
   /// A task name as a folder and branch name: lowercase letters, digits and dashes, at most 40 characters.
@@ -110,18 +115,19 @@ public enum WorktreeActions {
     return .success(made)
   }
 
-  /// Whether `branch` is merged into the default base.
+  /// Whether `branch` came back into the default base through a merge commit.
   public static func isMerged(branch: String, mainRoot: String) -> Bool {
-    GitRun.data(mainRoot, ["merge-base", "--is-ancestor", branch, defaultBase(repoRoot: mainRoot)]) != nil
+    BranchStates(mainRoot: mainRoot).state(of: branch) == .merged
   }
 
   /// Removes a worktree (refused when it has uncommitted changes) and its branch (refused when unmerged).
   public static func remove(worktree: String, branch: String?, mainRoot: String) -> Failure? {
     guard GitRun.data(mainRoot, ["worktree", "remove", worktree]) != nil else {
-      return Failure(message: "\(worktree) has uncommitted changes or couldn't be removed.")
+      return Failure(message: "git wouldn't remove it (it may be locked, or have changed)")
     }
     if let branch, GitRun.data(mainRoot, ["branch", "-d", branch]) == nil {
-      return Failure(message: "The worktree is gone; the branch \(branch) isn't merged, so it was kept.")
+      return Failure(message: "The folder is gone, but the branch \(branch) was kept: the main checkout doesn't have its commits yet.",
+                     folderIsGone: true)
     }
     return nil
   }

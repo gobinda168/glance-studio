@@ -66,7 +66,7 @@ struct GeneralSettings: View {
                                   selection: Binding(get: { model.summaryMode }, set: { model.setSummaryMode($0) }))
                 }
                 SettingsRow(id: "general.responseStyle", name: "Response style", detail: model.responseStyle.detail) {
-                    SegmentedTabs(items: ResponseStyle.allCases.map { SegmentItem(value: $0, title: $0.name, count: nil) },
+                    SegmentedTabs(items: ResponseStyle.choices(shortOn: Prefs.shortRepliesOn).map { SegmentItem(value: $0, title: $0.name, count: nil) },
                                   selection: Binding(get: { model.responseStyle }, set: { model.setResponseStyle($0) }))
                 }
             }

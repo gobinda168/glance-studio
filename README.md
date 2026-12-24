@@ -162,7 +162,8 @@ dictation stay in Glance Settings (⌘,). Click the orb to grow or shrink it. On
 macOS remembers Accessibility, Microphone and Keychain **Always Allow** per signing identity. Run
 `scripts/build.sh signing-identity` once: it creates a local, self-signed "Glance Local Signing" certificate in your
 login keychain, and every build is then signed with it, so those grants survive rebuilds. Without it builds are
-signed ad hoc, and macOS asks again after each rebuild.
+signed ad hoc, and macOS asks again after each rebuild. If you have a "Developer ID Application" certificate, builds use
+that instead and you can skip this.
 
 </details>
 

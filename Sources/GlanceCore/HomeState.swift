@@ -95,7 +95,7 @@ public struct HomeState: Equatable, Sendable {
   public var version: String
   public var greetingName: String?
   public var showAtLaunch: Bool
-  /// The editor new editor tabs open: "Razor Code" or "GS Code".
+  /// The editor new editor tabs open: "Razor Code".
   public var editorName: String
   public var paneOpen: Bool
   public var folder: Folder?

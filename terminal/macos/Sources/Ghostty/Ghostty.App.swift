@@ -1648,9 +1648,11 @@ extension Ghostty {
             title: String,
             body: String,
             requireFocus: Bool = true) {
-            // Glance: the Notifications inbox takes it too (TerminalNoticeTap), whatever macOS allows.
+            // GLANCE: the Notifications inbox takes it too (TerminalNoticeTap), whatever macOS allows. When it has a card
+            // there, macOS's banner would only say it twice.
             NotificationCenter.default.post(name: .init("dev.glance.terminalNotification"), object: surfaceView,
                                             userInfo: ["title": title, "body": body])
+            if MainActor.assumeIsolated({ TerminalNoticeTap.shared.showsCard(for: surfaceView, title: title, body: body) }) { return }
             let center = UNUserNotificationCenter.current()
             center.requestAuthorization(options: [.alert, .sound]) { _, error in
                 if let error = error {

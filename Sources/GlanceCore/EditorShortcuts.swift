@@ -1,4 +1,4 @@
-/// In an editor tab, VS Code gets every key except these, which Glance Studio keeps so tabs and the app work the
+/// In a web app's tab, the page gets every key except these, which Glance Studio keeps so tabs and the app work the
 /// same everywhere: ⌘T, ⇧⌘E, ⇧⌘L, ⌘1–⌘9, ⇧⌘[ and ⇧⌘], ⌥Space, ⌥., ⌘Q, ⌘H, ⌘M.
 public enum EditorShortcuts {
   public struct Key: Equatable, Sendable, CustomStringConvertible {

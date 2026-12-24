@@ -63,7 +63,7 @@ enum TabRestore {
              UsageTabController.kind, NotificationsTabController.kind, CapturesTabController.kind, ModsTabController.kind,
              AutomationsLibraryTabController.kind(agents: false), AutomationsLibraryTabController.kind(agents: true):
             return .init(kind: controller.tabKind)
-        case EditorKind.razor.rawValue, EditorKind.studio.rawValue, PullRequestWindowController.kind:
+        case RazorWindowController.kind, PullRequestWindowController.kind:
             return .init(kind: controller.tabKind, key: controller.tabKey)
         case BrowserTabController.kind:
             // A saved app's tab, a Slack workspace and the like come back from their own places.
@@ -220,11 +220,10 @@ enum TabRestore {
         case AutomationsLibraryTabController.kind(agents: false), AutomationsLibraryTabController.kind(agents: true):
             let agents = tab.kind == AutomationsLibraryTabController.kind(agents: true)
             return AutomationsLibraryTabController.open(agents: agents, from: anchor)?.window
-        case EditorKind.razor.rawValue, EditorKind.studio.rawValue:
+        case RazorWindowController.kind, "studio": // "studio": a GS Code tab saved before beta.19 removed it
             // A folder that is gone has nothing to open.
-            guard let root = tab.key, let kind = EditorKind(rawValue: tab.kind),
-                  FileManager.default.fileExists(atPath: root) else { return nil }
-            return EditorTabs.open(kind, root: root, from: anchor)?.window
+            guard let root = tab.key, FileManager.default.fileExists(atPath: root) else { return nil }
+            return EditorTabs.open(root: root, from: anchor)?.window
         case PullRequestWindowController.kind:
             guard let key = tab.key, let hash = key.lastIndex(of: "#"),
                   let number = Int(key[key.index(after: hash)...]) else { return nil }

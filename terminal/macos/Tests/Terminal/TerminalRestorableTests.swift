@@ -83,6 +83,7 @@ struct TerminalRestorableTests {
         #expect(v7.tabColor == .green)
         #expect(v7.titleOverride == "1.3.0")
         #expect(v7.glanceGroup == nil) // GLANCE
+        #expect(v7.glanceBrowsers == nil) // GLANCE: states from before each terminal had its own browser
         #expect(v7.surfaceTree.contains(where: { $0.id.uuidString == "5D580A7A-81EA-47C6-BB9A-AD4B1783E478" }))
         #expect(v7.surfaceTree.contains(where: { $0.id.uuidString == "96EA1189-7482-41BC-A6CD-26E5190E4BFA" }))
 

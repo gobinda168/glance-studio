@@ -120,7 +120,7 @@ one element; animate it while hidden.
 violet `#BC82F3` / `#C686FF`, pink `#F5B9EA`, red `#FF6778` and orange `#FFBA71`, turning once per 4s, with a crisp
 1.5px line, a soft inner glow and a bloom behind that flares as the nudge drops in, then settles. It's the system's own
 "look here" when a meeting starts, so nothing else on the nudge glows (Join is plain primary). It's still under Reduce
-Motion. `NudgeCard.swift`, `IntelligenceGlow`.
+Motion. `IntelligenceGlow.swift`.
 
 ### 7.2 The orb
 Glance's presence. A radial-gradient sphere (highlight at 35%/30%) with a soft halo; its colour is its state:

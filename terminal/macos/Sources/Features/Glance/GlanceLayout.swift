@@ -25,6 +25,9 @@ final class GlanceLayoutModel: ObservableObject {
         didSet { Self.defaults.set(Double(sidebarWidth), forKey: "glanceSidebarWidth") }
     }
 
+    /// The pet is on screen: it stands in for the floating orb.
+    @Published var petShown = false
+
     /// Floating: the panel's card is open above the orb.
     @Published var cardOpen = false {
         didSet {
@@ -225,7 +228,9 @@ struct GlanceFloatView: View {
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
-            GlanceOrbView { layout.cardOpen.toggle() }
+            Group {
+                if layout.petShown { Color.clear } else { GlanceOrbView { layout.cardOpen.toggle() } }
+            }
                 .frame(width: GlanceOrbNSView.side, height: GlanceOrbNSView.side)
             GlancePaneView(cornerRadius: Self.cornerRadius, interactive: layout.cardOpen, floating: true,
                            onHover: { layout.cardHover($0) }, onClick: { layout.cardClicked() })
@@ -375,19 +380,18 @@ private struct GlanceSidebarModifier: ViewModifier {
             .fill(hovering || start != nil ? Color(red: 0.91, green: 0.39, blue: 0.24) : .clear)
             .frame(width: 2)
             .frame(width: 9)
-            .contentShape(Rectangle())
+            .overlay(EdgeGrip(
+                onDrag: { moved in
+                    let from = start ?? layout.sidebarWidth
+                    start = from
+                    layout.sidebarWidth = CGFloat(PaneLayout.sidebarWidth(Double(from - moved)))
+                },
+                onEnd: { start = nil }))
             .offset(x: -4)
             .onHover { inside in
                 hovering = inside
                 if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
             }
-            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
-                .onChanged { drag in
-                    let from = start ?? layout.sidebarWidth
-                    start = from
-                    layout.sidebarWidth = CGFloat(PaneLayout.sidebarWidth(Double(from - drag.translation.width)))
-                }
-                .onEnded { _ in start = nil })
             .overlay(alignment: .leading) {
                 if start != nil {
                     Text("\(Int(layout.sidebarWidth)) px")
@@ -406,4 +410,50 @@ private struct GlanceSidebarModifier: ViewModifier {
 extension View {
     /// The Glance pane's sidebar width and its drag handle.
     func glanceSidebar() -> some View { modifier(GlanceSidebarModifier()) }
+}
+
+/// A tab's page and the fixed-width columns on its right, whose own left edges resize them (`EdgeGrip`). Not an
+/// `HSplitView`: its divider lies over those edges and takes the mouse, but can't move a fixed-width column. It is as
+/// wide as the space it gets, never as its content, since the tabs measure it to size the columns.
+struct StudioColumns<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        HStack(spacing: 0) { content }
+            .frame(minWidth: 300, maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    }
+}
+
+/// The mouse side of a column's edge, over whatever is beneath it (a terminal, a web page): how far the pointer moved
+/// since the press, and a double-click. In AppKit because a SwiftUI drag over those views can miss the first press.
+struct EdgeGrip: NSViewRepresentable {
+    let onDrag: (CGFloat) -> Void
+    let onEnd: () -> Void
+    var onDoubleClick: () -> Void = {}
+
+    func makeNSView(context: Context) -> Grip { Grip() }
+    func updateNSView(_ view: Grip, context: Context) { view.grip = self }
+
+    final class Grip: NSView {
+        var grip: EdgeGrip?
+        private var start: CGFloat?
+
+        override var mouseDownCanMoveWindow: Bool { false }
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func mouseDown(with event: NSEvent) {
+            start = event.locationInWindow.x
+            if event.clickCount == 2 { grip?.onDoubleClick() }
+        }
+
+        override func mouseDragged(with event: NSEvent) {
+            guard let start else { return }
+            grip?.onDrag(event.locationInWindow.x - start)
+        }
+
+        override func mouseUp(with event: NSEvent) {
+            start = nil
+            grip?.onEnd()
+        }
+    }
 }

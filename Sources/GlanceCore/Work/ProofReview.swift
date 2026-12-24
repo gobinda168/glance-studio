@@ -25,7 +25,7 @@ public enum ProofPill: Equatable, Sendable {
     case .needsWork: "Needs work"
     case .notTested: "Not tested"
     case .ready: "Ready to merge"
-    case .inProgress: "In progress"
+    case .inProgress: "Partly tested"
     }
   }
 }

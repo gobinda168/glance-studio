@@ -1,12 +1,11 @@
 import AppKit
 import CoreAudio
 import GlanceCore
-import SwiftUI
 
 /// Offers meeting notes for a call Glance didn't start (spec 2026-10-09-meeting-notes-design.md, "Calls that start
 /// without the nudge"): every 2 s it asks Core Audio which apps are using the mic (never the audio itself), and when a
-/// call app (`CallApps`) has for 5 s, a pill drops in at the top: "Zoom call · Record notes?" with Record and ×. Once
-/// per call; not while Glance records or the meeting nudge shows. Studio runs it while Meeting Notes and Settings →
+/// call app (`CallApps`) has for 5 s, a card offers to record it. Once
+/// per call; not while Glance records or a meeting has its card. Studio runs it while Meeting Notes and Settings →
 /// Meetings → Offer to record calls are on.
 @MainActor
 public final class CallNudger {
@@ -19,9 +18,7 @@ public final class CallNudger {
 
   private var watch = CallWatch()
   private var timer: Timer?
-  private var panel: NudgePanel?
   private var reading = false
-  private var offer: (title: String, eventID: String?)?
   private let queue = DispatchQueue(label: "dev.glance.call-watch", qos: .utility)
 
   private init() {}
@@ -58,7 +55,7 @@ public final class CallNudger {
 
   private func handle(_ using: Set<String>) {
     let decision = watch.update(using: using, now: Date(), recording: isRecording?() ?? false,
-                                meetingNudgeShowing: MeetingNudger.shared.pillFrame != nil)
+                                meetingNudgeShowing: MeetingNudger.shared.isNudging)
     switch decision {
     case .none: break
     case .withdraw: hide()
@@ -69,26 +66,19 @@ public final class CallNudger {
   private func show(app: String, since: Date) {
     let meeting = MeetingNudger.shared.meetingNow
     let title = meeting?.title ?? (app == "a browser" ? "Call in a browser" : "\(app) call")
-    offer = (title, meeting?.id)
-    let panel = self.panel ?? NudgePanel()
-    self.panel = panel
-    panel.onAction = { [weak self] action, _ in self?.act(action) }
-    panel.show(Nudge(id: "call:\(app):\(since.timeIntervalSince1970)", dot: GlanceColor.coral, start: since,
-                     timeRange: since.formatted(date: .omitted, time: .shortened), title: title,
-                     meta: "On a call in \(app) · notes transcribed on this Mac", actions: [.record], label: "Call"),
-               arriving: true)
+    var face = CardFace(mark: .icon(.mic), who: "Call", status: .age(since))
+    (face.level, face.session, face.title) = (.now, since.formatted(date: .omitted, time: .shortened), title)
+    face.body = "On a call in \(app). Notes are transcribed on this Mac."
+    face.answers = [.init("Record")]
+    NoticeCards.shared.show(Self.card, face) { [weak self] act, _ in
+      if act == .answer(0) { self?.onRecord?(title, meeting?.id) }
+      self?.watch.dismiss()
+      self?.hide()
+    }
   }
 
-  private func act(_ action: Nudge.Action) {
-    if action == .record, let offer { onRecord?(offer.title, offer.eventID) }
-    watch.dismiss()
-    hide()
-  }
-
-  private func hide() {
-    offer = nil
-    panel?.hide()
-  }
+  private static let card = "call"
+  private func hide() { NoticeCards.shared.drop(Self.card) }
 }
 
 /// Which processes are using an input device now, by bundle identifier, from Core Audio's process objects (macOS

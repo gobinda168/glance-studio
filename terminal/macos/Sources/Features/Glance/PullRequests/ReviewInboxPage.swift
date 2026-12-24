@@ -16,7 +16,7 @@ struct ReviewInboxTabView: View {
                 if tabSidebar.isOpen {
                     SidebarColumn()
                 }
-                HSplitView {
+                StudioColumns {
                     ReviewInboxPage(controller: controller, entry: entry)
                         .frame(minWidth: 300, maxWidth: .infinity, maxHeight: .infinity)
                         .background(StudioColors.background)

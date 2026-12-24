@@ -39,8 +39,29 @@ public struct SessionTimeline: Equatable, Sendable {
       if let mode = (entry["permissionMode"] as? String).flatMap(PermissionMode.init(transcript:)) { settings.permissionMode = mode }
     case "user": user(entry, uuid: uuid, time: time, isSidechain: isSidechain)
     case "assistant": assistant(entry, uuid: uuid, time: time, isSidechain: isSidechain)
+    case "attachment" where !isSidechain: queued(entry["attachment"] as? [String: Any] ?? [:], uuid: uuid, time: time)
     default: break
     }
+  }
+
+  /// A message typed while Claude works: Claude Code hands it to Claude mid-turn as a `queued_command` attachment, not a
+  /// user entry. Only the user's own count; a background task's notice or another session's message is not something
+  /// they said.
+  private mutating func queued(_ attachment: [String: Any], uuid: String, time: Date?) {
+    guard attachment["type"] as? String == "queued_command", (attachment["commandMode"] as? String ?? "prompt") == "prompt",
+          ((attachment["origin"] as? [String: Any])?["kind"] as? String ?? "human") == "human" else { return }
+    var text: [String] = [], images: [TimelineImage] = []
+    if let plain = attachment["prompt"] as? String { text = [plain] }
+    for block in attachment["prompt"] as? [[String: Any]] ?? [] {
+      switch block["type"] as? String {
+      case "text": text.append(block["text"] as? String ?? "")
+      case "image": if let image = Self.image(block) { images.append(image) }
+      default: break
+      }
+    }
+    let joined = text.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !joined.isEmpty || !images.isEmpty else { return }
+    append(.user(text: joined, images: images), id: uuid, time: time, parent: nil)
   }
 
   // MARK: user entries: prompts, slash-command echoes, tool results
@@ -167,7 +188,11 @@ public struct SessionTimeline: Equatable, Sendable {
       default: break
       }
     }
-    if !isSidechain, let stop = message["stop_reason"] as? String, stop != "tool_use", stop != "pause_turn" {
+    guard !isSidechain, let stop = message["stop_reason"] as? String else { return }
+    if stop == "tool_use" || stop == "pause_turn" {
+      // Not only a prompt starts a turn: a background task's result does too, and a tail may begin after the prompt.
+      live.working = true
+    } else {
       live.working = false
       live.tool = nil
       if let last = rows.reversed().prefix(while: { !ExplainerTurns.isBoundary($0) }).first(where: \.isReply) { endedTurns.insert(last.id) }
@@ -213,6 +238,8 @@ public struct SessionTimeline: Equatable, Sendable {
     case "Task", "Agent": return .task(summary: input["description"] as? String ?? input["subagent_type"] as? String ?? "Subagent")
     case "WebFetch": return .web(input["url"] as? String ?? "")
     case "WebSearch": return .web(input["query"] as? String ?? "")
+    case _ where BrowserSteps.did(name) != nil:
+      return .browser(did: BrowserSteps.did(name) ?? "", detail: BrowserSteps.detail(input))
     default: return .other(detail: path.isEmpty ? (input.values.compactMap { $0 as? String }.first ?? "") : path)
     }
   }
@@ -223,6 +250,7 @@ public struct SessionTimeline: Equatable, Sendable {
     case .search(let pattern, _): pattern
     case .bash(let command, _): command
     case .task(let s), .web(let s), .other(let s): s
+    case .browser(let did, let detail): detail.isEmpty ? did : "\(did) \(detail)"
     }
   }
 

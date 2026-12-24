@@ -1,5 +1,6 @@
 import AppKit
 import GlanceCore
+import GlanceKit
 import SwiftUI
 
 /// The Command side bar (spec 2026-11-01-command-center-design.md §5 "Where"; the replica's `side(side)`): project
@@ -7,6 +8,7 @@ import SwiftUI
 struct CommandSidebarView: View {
     @ObservedObject private var model = BoardModel.shared
     @ObservedObject private var worktrees = WorktreesModel.shared
+    @ObservedObject private var features = StudioFeatures.shared
     @State private var window: NSWindow?
     @State private var watching = false
 
@@ -17,46 +19,67 @@ struct CommandSidebarView: View {
         // By comparable path: the ledger's folder may carry a trailing slash or /private where the row's doesn't.
         let byWorktree = Dictionary(grouping: model.cards.filter { $0.worktree != nil }, by: { BoardWorktrees.key($0.worktree ?? "") })
         let cardsByID = Dictionary(model.cards.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let projects = model.projects
+        // With tasks, what is open; else every session.
+        let projects = features.tasksOn ? TaskBoard.projects(model.sourceTasks) : model.projects
         let mergeable = worktrees.repos.filter { $0.worktrees.contains { $0.merged && !$0.isMain } }
         VStack(spacing: 0) {
             SidebarHeader(title: "Command") {
-                SidebarIconButton(icon: .plus, label: "New Claude session (⌥⌘N)") { NewSessionFlow.start(from: window) }
+                if features.tasksOn {
+                    SidebarIconButton(icon: .plus, label: "New task (⌃⌥N)") { QuickNotePanel.shared.showTask() }
+                } else {
+                    SidebarIconButton(icon: .plus, label: "New Claude session (⌥⌘N)") { NewSessionFlow.start(from: window) }
+                }
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 1) {
                     SidebarSectionHead(title: "Projects", count: nil)
-                    ProjectRow(icon: .layers, title: "All projects", count: model.cards.count, selected: model.filter == nil) {
+                    ProjectRow(icon: .layers, title: "All projects", count: projects.reduce(0) { $0 + $1.count }, selected: model.filter == nil) {
                         model.filter = nil
+                        CatchMeUp.shared.close()
                     }
                     ForEach(projects, id: \.name) { project in
-                        ProjectRow(icon: .folder, title: project.name, count: project.count, selected: model.filter == project.name) {
+                        ProjectRow(icon: .folder, title: project.name == TaskBoard.noProject ? "No project" : project.name, count: project.count,
+                                   selected: model.filter == project.name, of: features.tasksOn ? "task" : "session") {
                             model.filter = project.name
+                            CatchMeUp.shared.close()
                         }
                     }
-                    SidebarSectionHead(title: "Worktrees", count: live.count)
-                    ForEach(mergeable, id: \.repo) { repo in
-                        RemoveMergedRow(repo: repo, window: window)
+                    // Also while another source is picked: without its row there would be no way back.
+                    if features.tasksOn, model.source != .glance || model.tasks.contains(where: { $0.sessions.contains { if case .claudeApp = $0.place { true } else { false } } }) {
+                        SidebarSectionHead(title: "Sessions from", count: nil).padding(.top, 8)
+                        ForEach(BoardSource.allCases, id: \.self) { source in
+                            ProjectRow(icon: nil, title: source.title, count: model.tasksReady ? model.openSessions(of: source) : nil,
+                                       selected: model.source == source) { model.source = source }
+                        }
                     }
-                    if rows.isEmpty {
-                        Text("Worktrees show here once a Claude session runs in a git repository.")
-                            .font(.studio(12)).foregroundStyle(StudioColors.muted)
-                            .padding(.horizontal, 18).padding(.vertical, 8)
-                    }
-                    ForEach(live) { row in
-                        let cards = byWorktree[BoardWorktrees.key(row.path)] ?? []
-                        let status = WorktreeStatus.of(cards)
-                        WorktreeRow(row: row, status: status, sub: "\(status.words) · \(Self.shortened(row.path))", age: nil,
-                                    outcome: .none, removable: removable(row), window: window) { open(row, cards: cards) }
-                    }
-                    if !closed.isEmpty {
-                        SidebarSectionHead(title: "Closed", count: closed.count).padding(.top, 8)
-                        ForEach(closed) { row in
-                            let last = row.sessions.first.flatMap { cardsByID[$0] }
-                            WorktreeRow(row: row, status: .closed, sub: last?.title ?? Self.shortened(row.path),
-                                        age: row.lastActive.map { ClaudeProjectFolder.ago($0) },
-                                        outcome: BoardWorktrees.outcome(of: last),
-                                        removable: removable(row), window: window) { BoardRecap.open(worktree: row, from: window) }
+                    // With tasks the Map has them.
+                    if !features.tasksOn {
+                        SidebarSectionHead(title: "Worktrees", count: live.count)
+                        ForEach(mergeable, id: \.repo) { repo in
+                            RemoveMergedRow(repo: repo, window: window)
+                        }
+                        if rows.isEmpty {
+                            Text("Worktrees show here once a Claude session runs in a git repository.")
+                                .font(.studio(12)).foregroundStyle(StudioColors.muted)
+                                .padding(.horizontal, 18).padding(.vertical, 8)
+                        }
+                        ForEach(live) { row in
+                            let cards = byWorktree[BoardWorktrees.key(row.path)] ?? []
+                            let status = WorktreeStatus.of(cards)
+                            WorktreeRow(row: row, status: status, sub: "\(status.words) · \(Self.shortened(row.path))", age: nil,
+                                        outcome: .none, removable: removable(row), window: window) { open(row, cards: cards) }
+                        }
+                        if !closed.isEmpty {
+                            SidebarSectionHead(title: "Closed", count: closed.count).padding(.top, 8)
+                            ForEach(closed) { row in
+                                let last = row.sessions.first.flatMap { cardsByID[$0] }
+                                WorktreeRow(row: row, status: .closed, sub: last?.title ?? Self.shortened(row.path),
+                                            age: row.lastActive.map { ClaudeProjectFolder.ago($0) },
+                                            outcome: BoardWorktrees.outcome(of: last),
+                                            removable: removable(row), window: window) {
+                                        BoardRecap.open(worktree: row, from: window)
+                                }
+                            }
                         }
                     }
                 }
@@ -154,23 +177,24 @@ private struct SidebarSectionHead: View {
 
 /// The replica's `.cx-frow`: 30 pt, 7 pt corners; the selected one carries the selection fill and a trailing mark.
 private struct ProjectRow: View {
-    let icon: StudioIcons.Name
+    let icon: StudioIcons.Name?
     let title: String
-    let count: Int
+    let count: Int?
     let selected: Bool
+    var of = "session"
     let action: () -> Void
     @State private var hovering = false
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 10) {
-                StudioIcon(icon, size: 14).foregroundStyle(StudioColors.muted)
+                if let icon { StudioIcon(icon, size: 14).foregroundStyle(StudioColors.muted) }
                 Text(title)
                     .font(.studio(13, selected ? .semibold : .medium))
                     .foregroundStyle(StudioColors.ink)
                     .lineLimit(1)
                 Spacer(minLength: 4)
-                Text("\(count)").font(.studioMono(11, .medium)).foregroundStyle(StudioColors.muted)
+                if let count { Text("\(count)").font(.studioMono(11, .medium)).foregroundStyle(StudioColors.muted) }
             }
             .padding(.horizontal, 10)
             .frame(minHeight: 30)
@@ -179,8 +203,8 @@ private struct ProjectRow: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .help(selected ? "Showing \(title)" : "Show only \(title)")
-        .accessibilityLabel("\(title), \(count) \(count == 1 ? "session" : "sessions")")
+        .help(selected ? "Showing \(title)" : "Show \(title)")
+        .accessibilityLabel(count.map { "\(title), \($0) \($0 == 1 ? of : of + "s")" } ?? title)
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     }
 

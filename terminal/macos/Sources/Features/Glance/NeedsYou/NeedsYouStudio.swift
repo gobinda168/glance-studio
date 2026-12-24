@@ -39,6 +39,11 @@ final class NeedsYouStudio {
         self.answer(prompt, answer, beforeEnter: beforeEnter, done: done)
     }
 
+    /// An answer picked in the Needs you panel that the board's cards don't give (`BoardActions.answerInPanel` checks it first).
+    func answerFromPanel(_ prompt: PendingPrompt, _ answer: PromptAnswer, done: @escaping (Bool) -> Void) {
+        self.answer(prompt, answer, done: done)
+    }
+
     /// This session has a tool call just made that may open a dialog (`BoardReply.callJustStarted`).
     func callJustStarted(session: String) -> Bool {
         BoardReply.callJustStarted(waiting: book.waiting, session: session, now: Date())
@@ -55,7 +60,6 @@ final class NeedsYouStudio {
             NoticeRouter.open(TerminalNotices.notice(surface: prompt.surface, cwd: prompt.cwd, title: "Claude",
                                                      body: "", at: Date()))
         }
-        OrbAttention.onPromptClick = { NeedsYouCards.reveal(nil, takeKeyboard: false) }
         OrbChannelHub.shared.promptCovers = { [weak self] surface, tool in
           MainActor.assumeIsolated { self?.book.prompts[surface]?.call.name == tool }
         }
@@ -69,7 +73,6 @@ final class NeedsYouStudio {
         poll = nil
         book = PromptBook()
         inFlight = [:]
-        OrbAttention.onPromptClick = nil
         OrbChannelHub.shared.promptCovers = nil
         NeedsYouCards.onAnswer = nil
         NeedsYouCards.onOpen = nil
@@ -144,7 +147,7 @@ final class NeedsYouStudio {
         let prompts = book.ordered
         NeedsYouCards.update(prompts)
         OrbAttention.setPrompt(prompts.first.map(NeedsYouRules.caption))
-        NeedsYouOrb.shared.update(pending: !prompts.isEmpty)
+        orbsChanged()
         // Every caller publishes only when the ordered list changed, so this isn't the 0.5 s poll's noise.
         NotificationCenter.default.post(name: .glancePromptsChanged, object: nil)
         let old = Set(previous.map(Self.key))
@@ -152,13 +155,14 @@ final class NeedsYouStudio {
             if prompt.kind == .permission {
                 OrbChannelHub.shared.dropPermissionCards(surface: prompt.surface, tool: prompt.call.name)
             }
-            switch NeedsYouRules.open(setting: Prefs.needsYouOpen, splitFocused: isFocused(prompt.surface)) {
-            case .none: break
-            case .card: NeedsYouCards.reveal(prompt, takeKeyboard: false)
-            case .cardAndKeyboard: NeedsYouCards.reveal(prompt, takeKeyboard: true)
-            }
+            // Do not disturb: it waits behind the pet, which shows that something does.
+            let open = NotificationHub.shared.isQuiet ? .none : NeedsYouRules.open(setting: Prefs.needsYouOpen, splitFocused: isFocused(prompt.surface))
+            if open != .none { NeedsYouCards.reveal(prompt, takeKeyboard: open == .cardAndKeyboard) }
         }
     }
+
+    /// The plain floating orb stands in only while there is no pet.
+    func orbsChanged() { NeedsYouOrb.shared.update(pending: !book.ordered.isEmpty && !PetOrb.shared.isShown) }
 
     private static func key(_ prompt: PendingPrompt) -> String { prompt.surface + "|" + prompt.call.id }
 

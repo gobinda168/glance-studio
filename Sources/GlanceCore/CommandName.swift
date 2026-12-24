@@ -4,6 +4,25 @@ import Foundation
 /// A running process's executable and arguments, read with `sysctl(KERN_PROCARGS2)`.
 public enum ProcessArguments {
   public static func parse(_ data: Data) -> (executable: String, arguments: [String])? {
+    split(data).map { ($0.executable, $0.arguments) }
+  }
+
+  /// Which Claude session a process came from: Claude Code's id and the Claude app's own.
+  struct ClaudeIDs: Equatable {
+    var session: String?
+    var app: String?
+    /// Claude runs it for itself: an MCP server or a hook. It gives those a variable no command gets.
+    var isHelper = false
+  }
+
+  /// The rest of an environment holds keys and tokens: it is never kept, logged or shown.
+  static func claudeIDs(_ data: Data) -> ClaudeIDs {
+    let environment = split(data)?.environment ?? []
+    func value(_ name: String) -> String? { environment.first { $0.hasPrefix(name + "=") }.map { String($0.dropFirst(name.count + 1)) }.flatMap { $0.isEmpty ? nil : $0 } }
+    return ClaudeIDs(session: value("CLAUDE_CODE_SESSION_ID"), app: value("CLAUDE_CODE_HOST_SESSION_ID"), isHelper: value("CLAUDE_PROJECT_DIR") != nil)
+  }
+
+  private static func split(_ data: Data) -> (executable: String, arguments: [String], environment: [String])? {
     guard data.count > 4 else { return nil }
     let argc = Int(data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 0, as: Int32.self) })
     guard argc >= 0 else { return nil }
@@ -24,16 +43,23 @@ public enum ProcessArguments {
       arguments.append(argument.value)
       index = argument.next
     }
-    return (executable.value, arguments)
+    var environment: [String] = []
+    while let variable = string(at: index), !variable.value.isEmpty {
+      if ["CLAUDE_CODE_SESSION_ID=", "CLAUDE_CODE_HOST_SESSION_ID=", "CLAUDE_PROJECT_DIR="].contains(where: variable.value.hasPrefix) { environment.append(variable.value) }
+      index = variable.next
+    }
+    return (executable.value, arguments, environment)
   }
 
-  public static func read(pid: Int) -> (executable: String, arguments: [String])? {
+  public static func read(pid: Int) -> (executable: String, arguments: [String])? { raw(pid: pid).flatMap(parse) }
+
+  static func raw(pid: Int) -> Data? {
     var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, Int32(truncatingIfNeeded: pid)]
     var size = 0
     guard sysctl(&mib, UInt32(mib.count), nil, &size, nil, 0) == 0, size > 0 else { return nil }
     var buffer = [UInt8](repeating: 0, count: size)
     guard sysctl(&mib, UInt32(mib.count), &buffer, &size, nil, 0) == 0 else { return nil }
-    return parse(Data(buffer.prefix(size)))
+    return Data(buffer.prefix(size))
   }
 }
 

@@ -1502,7 +1502,10 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
                     const vp = state.mouse.point orelse break :osc8 .empty;
 
                     // If the right mods aren't pressed, then we can't match.
-                    if (!state.mouse.mods.equal(inputpkg.ctrlOrSuper(.{})))
+                    // Glance: a plain hover too. The mouse point is only set
+                    // over a link a click would open, here a web address.
+                    const mods = state.mouse.mods.withoutLocks();
+                    if (!mods.equal(inputpkg.ctrlOrSuper(.{})) and !mods.empty())
                         break :osc8 .empty;
 
                     break :osc8 self.terminal_state.linkCells(

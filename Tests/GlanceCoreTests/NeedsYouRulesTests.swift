@@ -44,9 +44,10 @@ private func prompt(_ name: String, _ input: [String: JSONValue]) -> PendingProm
   #expect(PromptDetails.of(prompt("Task", [:])) == .screen(["Task", "Read the repo"]))
 }
 
-@Test func aPromptOutranksMeetingsButNotListening() {
-  #expect(OrbModes.pick(panel: "idle", channel: nil, attention: true, prompt: true) == "waiting")
-  #expect(OrbModes.pick(panel: "idle", channel: "listening", attention: false, prompt: true) == "listening")
-  #expect(OrbModes.pick(panel: "idle", channel: "working", attention: true, prompt: false) == "meeting")
-  #expect(OrbModes.pick(panel: "thinking", channel: nil, attention: false, prompt: false) == "thinking")
+@Test func aMeetingOutranksAPromptButNotListening() {
+  #expect(OrbModes.pick(panel: "idle", channel: nil, cards: "meeting", prompt: true) == "meeting")
+  #expect(OrbModes.pick(panel: "idle", channel: "listening", cards: "meeting", prompt: true) == "listening")
+  #expect(OrbModes.pick(panel: "idle", channel: "working", cards: "waiting", prompt: false) == "waiting")
+  #expect(OrbModes.pick(panel: "idle", channel: "working", cards: nil, prompt: true) == "waiting")
+  #expect(OrbModes.pick(panel: "thinking", channel: nil, cards: nil, prompt: false) == "thinking")
 }

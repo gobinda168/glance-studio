@@ -9,13 +9,17 @@ struct SessionView: View {
     /// Owned by the tab's controller, so it outlives Glance mode (the view is torn down whenever the tab shows its terminal).
     @ObservedObject var model: SessionViewModel
     @State private var showRail = false
-    @State private var panelPref = true
+    /// Closed until asked for on the calm page.
+    @State private var panelPref = !SessionViewModel.hasCalm
+    /// Every step instead of the calm page. Remembered.
+    @AppStorage("hypervizEverySteps") private var everyStep = false
     @State private var width: CGFloat = 1400
 
     private static let railMinWidth: CGFloat = 1240
     private static let panelMinWidth: CGFloat = 1100
 
-    private var railVisible: Bool { showRail && width >= Self.railMinWidth }
+    private var calm: Bool { SessionViewModel.hasCalm && !everyStep }
+    private var railVisible: Bool { showRail && !calm && width >= Self.railMinWidth }
     private var panelVisible: Bool { panelPref && width >= Self.panelMinWidth && hasPanel }
     /// A session has a panel, and so has a finished worktree's recap.
     private var hasPanel: Bool { model.link != nil || model.recap != nil }
@@ -28,7 +32,8 @@ struct SessionView: View {
                     .overlay(alignment: .trailing) { StudioColors.line2.frame(width: 1) }
             }
             VStack(spacing: 0) {
-                SessionHeader(model: model, canShowRail: width >= Self.railMinWidth, showRail: $showRail,
+                SessionHeader(model: model, calm: calm, everyStep: $everyStep,
+                              canShowRail: !calm && width >= Self.railMinWidth, showRail: $showRail,
                               canShowPanel: width >= Self.panelMinWidth && hasPanel, showPanel: $panelPref)
                 content
             }
@@ -72,25 +77,35 @@ struct SessionView: View {
             if let recap = model.recap { RecapView(model: model, recap: recap) }
         case .timeline:
             VStack(spacing: 0) {
-                if model.newSession { NewSessionDivider(model: model).sessionColumn() }
-                SessionTimelineView(model: model).sessionColumn()
-                ComposerView(model: model).sessionColumn()
+                let column = calm ? GlanceMarkdown.measure : sessionColumnWidth
+                if model.newSession { NewSessionDivider(model: model).sessionColumn(column) }
+                // Its own scroll position each way.
+                SessionTimelineView(model: model, calm: calm).id(calm).sessionColumn(column)
+                ComposerView(model: model).sessionColumn(column)
             }
         }
     }
 }
 
 extension View {
-    /// The centre column: 720 wide at most, centred, 28 in from the edges.
-    func sessionColumn() -> some View {
-        padding(.horizontal, 28).frame(maxWidth: 720 + 56).frame(maxWidth: .infinity)
+    /// The centre column: `width` wide at most, centred, 28 in from the edges.
+    func sessionColumn(_ width: CGFloat = sessionColumnWidth) -> some View {
+        padding(.horizontal, 28).frame(maxWidth: width + 56).frame(maxWidth: .infinity)
     }
+}
+
+/// The session view's centre column. Prose inside it keeps `GlanceMarkdown.measure`; pictures, cards and explainers use it all.
+let sessionColumnWidth: CGFloat = 880
+
+extension View {
 }
 
 // MARK: Header
 
 private struct SessionHeader: View {
     @ObservedObject var model: SessionViewModel
+    let calm: Bool
+    @Binding var everyStep: Bool
     let canShowRail: Bool
     @Binding var showRail: Bool
     let canShowPanel: Bool
@@ -107,7 +122,7 @@ private struct SessionHeader: View {
                         HeaderProofPill(proof: model.proof).layoutPriority(1)
                     }
                 }
-                if model.cwd != nil {
+                if model.cwd != nil, !calm {
                     HStack(spacing: 5) {
                         Text(model.folderName).font(.studio(11.5)).lineLimit(1)
                         if let branch = model.branch {
@@ -120,8 +135,12 @@ private struct SessionHeader: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .combine)
-            if model.link != nil, !model.timeline.rows.isEmpty { LiveLine(live: model.timeline.live) }
+            .help(calm ? [model.folderName, model.branch].compactMap { $0 }.joined(separator: ", ") : "")
+            if model.link != nil, !model.timeline.rows.isEmpty, !calm || model.timeline.live.working { LiveLine(live: model.timeline.live) }
             NewSessionMenu(model: model)
+            if SessionViewModel.hasCalm, model.phase == .timeline {
+                HeaderButton(symbol: "checklist", label: everyStep ? "Show only the answers" : "Show every step", on: everyStep) { everyStep.toggle() }
+            }
             if canShowRail {
                 HeaderButton(symbol: "square.stack", label: "All sessions", on: showRail) { showRail.toggle() }
             }
@@ -131,7 +150,7 @@ private struct SessionHeader: View {
         }
         .padding(.leading, 28).padding(.trailing, 16)
         .frame(height: 52)
-        .overlay(alignment: .bottom) { StudioColors.line2.frame(height: 1) }
+        .overlay(alignment: .bottom) { if !calm { StudioColors.line2.frame(height: 1) } }
     }
 }
 
@@ -184,25 +203,12 @@ private struct LiveLine: View {
 /// Teal and pulsing while Claude works, a muted dot otherwise; static with Reduce Motion.
 private struct StatusDot: View {
     let working: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var pulse = false
 
     var body: some View {
         Circle()
             .fill(working ? StudioColors.tealInk : StudioColors.muted.opacity(0.7))
             .frame(width: 8, height: 8)
-            .background(
-                Circle().stroke(StudioColors.tealInk.opacity(working && !reduceMotion && pulse ? 0 : 0.5), lineWidth: 2)
-                    .scaleEffect(working && !reduceMotion && pulse ? 2 : 1)
-            )
-            .onAppear { restart() }
-            .onChange(of: working) { restart() }
-    }
-
-    private func restart() {
-        pulse = false
-        guard working, !reduceMotion else { return }
-        withAnimation(.easeOut(duration: 1.6).repeatForever(autoreverses: false)) { pulse = true }
+            .background(PulseRing(running: working))
     }
 }
 

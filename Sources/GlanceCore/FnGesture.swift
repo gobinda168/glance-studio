@@ -27,6 +27,9 @@ public struct FnGesture: Sendable {
 
   public init() {}
 
+  /// Not even pressed.
+  public var isIdle: Bool { phase == .idle }
+
   public var isActive: Bool {
     if case .active = phase { true } else { false }
   }

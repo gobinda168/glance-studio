@@ -25,6 +25,8 @@ final class OrbShim: @unchecked Sendable {
   private var reader: DispatchSourceRead?
   private var lines = ShellLines()
   private var assistant = false
+  /// Studio's browser column is on.
+  private var web = false
   private var welcomed = false
   /// tools/list asked before Studio's welcome: answered when it comes (or after 1.5 s).
   private var listWaiting: [JSONValue] = []
@@ -81,7 +83,7 @@ final class OrbShim: @unchecked Sendable {
         listWaiting.append(id)
         queue.asyncAfter(deadline: .now() + 1.5) { self.answerLists() }
       } else {
-        write(MCP.result(id: id, ["tools": .array(ChannelTools.definitions(assistant: assistant, proof: proofOn()))]))
+        write(MCP.result(id: id, ["tools": .array(ChannelTools.definitions(assistant: assistant, proof: proofOn(), web: web))]))
       }
     case "tools/call":
       call(id: id, name: params["name"]?.string ?? "", arguments: params["arguments"] ?? [:])
@@ -93,7 +95,7 @@ final class OrbShim: @unchecked Sendable {
   private func answerLists() {
     let waiting = listWaiting
     listWaiting = []
-    for id in waiting { write(MCP.result(id: id, ["tools": .array(ChannelTools.definitions(assistant: assistant, proof: proofOn()))])) }
+    for id in waiting { write(MCP.result(id: id, ["tools": .array(ChannelTools.definitions(assistant: assistant, proof: proofOn(), web: web))])) }
   }
 
   /// Whether this shim lists and answers the proof tools: a session (not the orb assistant) under tracking hooks that
@@ -180,8 +182,9 @@ final class OrbShim: @unchecked Sendable {
     for line in lines.append(Data(buffer[0..<count])) {
       guard let message = ChannelWire.ToShim(line: line) else { continue }
       switch message {
-      case .welcome(let assistant, _):
+      case .welcome(let assistant, _, let web):
         self.assistant = assistant
+        self.web = web
         welcomed = true
         answerLists()
       case .result(let callID, let value, let isError):

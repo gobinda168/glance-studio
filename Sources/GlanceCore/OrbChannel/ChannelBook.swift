@@ -56,7 +56,7 @@ public struct ChannelBook: Sendable {
     public let created: Date
     /// The tool call blocked on this card, and when it stops waiting.
     public var waiter: Waiter?
-    /// The call stopped waiting: the card says "Claude stopped waiting — answer anyway".
+    /// The call stopped waiting: the card says so.
     public var stoppedWaiting = false
 
     public var isPermission: Bool { if case .permission = kind { true } else { false } }
@@ -88,7 +88,6 @@ public struct ChannelBook: Sendable {
   public private(set) var sessions: [SessionID: Session] = [:]
   /// Oldest first.
   public private(set) var cards: [Card] = []
-  private var activeID: String?
   /// Answers given after their call stopped waiting, for `check_answer`.
   private var kept: [String: Kept] = [:]
   private var serial = 0
@@ -125,7 +124,6 @@ public struct ChannelBook: Sendable {
     sessions[id] = nil
     cards.removeAll { $0.session == id }
     kept = kept.filter { $0.value.session != id }
-    if let activeID, !cards.contains(where: { $0.id == activeID }) { self.activeID = nil }
   }
 
   // MARK: - Cards
@@ -133,15 +131,6 @@ public struct ChannelBook: Sendable {
   /// Drops a card without answering it (another card covers it: Studio's prompt card for the same permission).
   public mutating func discard(_ id: String) {
     cards.removeAll { $0.id == id }
-    if activeID == id { activeID = nil }
-  }
-
-  /// The card hold-fn and the card keys act on: the one chosen with `next()`, else the oldest.
-  public var active: Card? { cards.first { $0.id == activeID } ?? cards.first }
-
-  public mutating func next() {
-    guard cards.count > 1, let active, let index = cards.firstIndex(where: { $0.id == active.id }) else { return }
-    activeID = cards[(index + 1) % cards.count].id
   }
 
   public mutating func nudge(session: SessionID, callID: String, title: String, body: String?, actions: [String],
@@ -213,14 +202,12 @@ public struct ChannelBook: Sendable {
       switch answer {
       case .allow, .deny, .dismissed:
         cards.remove(at: index)
-        if activeID == id { activeID = nil }
         if answer == .dismissed { return [] }
         return [.verdict(session, requestID: requestID, allow: answer == .allow)]
       default: return []
       }
     }
     let card = cards.remove(at: index)
-    if activeID == id { activeID = nil }
     var effects: [Effect] = []
     let value = Self.value(answer, via: via, id: card.id)
     if let waiter = card.waiter {
@@ -243,7 +230,6 @@ public struct ChannelBook: Sendable {
       return [.reply(session, callID: callID, value: .string("No card with id \(id)."), isError: true)]
     }
     let card = cards.remove(at: index)
-    if activeID == id { activeID = nil }
     var effects: [Effect] = []
     if let waiter = card.waiter {
       effects.append(.reply(session, callID: waiter.callID, value: Self.value(.dismissed, via: .click, id: id),
@@ -281,9 +267,9 @@ public struct ChannelBook: Sendable {
     return [.reply(session, callID: callID, value: ["ok": true], isError: false)]
   }
 
-  /// Cards waiting on the user first, then the sessions' states: waiting, error, working, done (error and done fade).
+  /// Questions and permissions first, then the sessions' states: waiting, error, working, done (error and done fade).
   public func orbState(now: Date) -> ChannelOrbState? {
-    if !cards.isEmpty { return .waiting }
+    if cards.contains(where: { if case .nudge = $0.kind { false } else { true } }) { return .waiting }
     let live = sessions.values.compactMap { session -> ChannelOrbState? in
       guard let state = session.state else { return nil }
       if state == .done || state == .error, now.timeIntervalSince(session.stateSince) >= Self.fade { return nil }

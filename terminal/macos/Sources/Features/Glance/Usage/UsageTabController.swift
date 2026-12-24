@@ -64,7 +64,7 @@ struct UsageTabView: View {
             if tabSidebar.isOpen {
                 SidebarColumn()
             }
-            HSplitView {
+            StudioColumns {
                 UsagePage()
                     .frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
                     .background(StudioColors.background)

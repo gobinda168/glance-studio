@@ -4,7 +4,7 @@ import GlanceKit
 import WebKit
 
 /// A web app inside a Studio tab (Slack, Jira, Confluence): the page gets every key except Glance Studio's tab- and
-/// app-level shortcuts, which go straight to the menu, as in the GS Code tab.
+/// app-level shortcuts, which go straight to the menu.
 final class StudioWebView: WKWebView {
     /// Right-click on selected text: Ask Claude what to do with it.
     override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {

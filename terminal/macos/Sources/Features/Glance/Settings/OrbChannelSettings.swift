@@ -13,6 +13,8 @@ struct OrbChannelSettings: View {
     @State private var launchFlag = Prefs.orbChannelLaunchFlag
     @State private var approvals = Prefs.orbChannelApprovals
     @State private var needsYou = Prefs.needsYouOpen
+    @State private var pet = Prefs.petShown
+    @State private var petMessages = Prefs.petMessages
     @State private var assistant = Prefs.orbAssistantEnabled
     @State private var modifier = Prefs.orbAssistantModifier
     @State private var registration = OrbChannelStudio.mcpRegistration()
@@ -72,15 +74,36 @@ struct OrbChannelSettings: View {
         if StudioFeatures.shared.isOn(.needsYou) {
             SettingsGroup(title: "When Claude needs you") {
                 SettingsRow(id: "orbChannel.needsYou", name: "When Claude needs you",
-                            detail: "A permission, question or plan in a Studio split makes the orb glow. Click it to "
-                                + "answer from any app, or let the card open by itself.", dimmed: false) {
+                            detail: "A permission, question or plan in a Studio split shows as a card you can answer from any app. "
+                                + "With glow only, the card waits until you click the orb."
+                                + (StudioFeatures.shared.petOn ? " ⌃⌥A shows everything that waits for you." : ""), dimmed: false) {
                     SettingsMenu(label: "When Claude needs you", title: needsYou.title,
                                  options: NeedsYouOpen.allCases.map {
                                      SegmentItem(value: $0.rawValue, title: $0.title, count: nil)
                                  },
                                  selection: needsYou.rawValue, width: 260) { value in
-                        needsYou = NeedsYouOpen(rawValue: value) ?? .glow
+                        needsYou = NeedsYouOpen(rawValue: value) ?? .card
                         Prefs.needsYouOpen = needsYou
+                    }
+                }
+                if StudioFeatures.shared.petOn {
+                    SettingsRow(id: "orbChannel.pet", name: "Show \(Prefs.petName) on every screen",
+                                detail: "The orb with a face, over every app. Drag it anywhere, resize it from its corner, "
+                                    + "and right-click it for tricks, its voice and its character.", dimmed: false) {
+                        SettingsSwitch(label: "Show the pet orb", isOn: Binding(get: { pet }, set: {
+                            pet = $0
+                            Prefs.petShown = $0
+                            PetOrb.shared.sync()
+                        }))
+                    }
+                    SettingsRow(id: "orbChannel.petMessages", name: "Read messages aloud",
+                                detail: "\(Prefs.petName) says who wrote on Slack or GitHub when the card comes up. Explain and Reply are "
+                                    + "on the card either way, and only what you see is sent, after your yes.", dimmed: !pet) {
+                        SettingsSwitch(label: "Read messages aloud", isOn: Binding(get: { petMessages }, set: {
+                            petMessages = $0
+                            Prefs.petMessages = $0
+                            if !$0 { PetVoice.stop() }
+                        }))
                     }
                 }
             }
@@ -110,12 +133,16 @@ struct OrbChannelSettings: View {
                     SettingsSwitch(label: "Orb assistant", isOn: Binding(get: { assistant }, set: {
                         assistant = $0
                         Prefs.orbAssistantEnabled = $0
-                        if !$0 { OrbAssistant.shared.end() }
+                        if !$0 {
+                            PetOrb.shared.talk.end()
+                            OrbAssistant.shared.end()
+                        }
                     }))
                 }
             }
         }
         .onAppear {
+            pet = Prefs.petShown
             registration = OrbChannelStudio.mcpRegistration()
             downloaded = MeetingSpeechModels.isDownloaded
         }

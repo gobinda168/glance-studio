@@ -33,9 +33,9 @@ public enum CallApps {
 public struct CallWatch: Sendable {
   public enum Decision: Equatable, Sendable {
     case none
-    /// Show the pill for this app's call, which began at `since`.
+    /// Show the card for this app's call, which began at `since`.
     case offer(app: String, since: Date)
-    /// Take the pill away: its call ended, or recording started.
+    /// Take the card away: its call ended, or recording started.
     case withdraw
   }
 
@@ -44,7 +44,7 @@ public struct CallWatch: Sendable {
   private var calls: [String: Date] = [:]
   /// Calls already offered (shown, dismissed or recorded), by app name, until they end.
   private var offered: Set<String> = []
-  /// The call the pill shows now.
+  /// The call the card shows now.
   public private(set) var showing: String?
 
   public init(delay: TimeInterval = 5) {
@@ -71,7 +71,7 @@ public struct CallWatch: Sendable {
     return .offer(app: name, since: since)
   }
 
-  /// The pill was closed or its Record pressed: it stays away for the rest of this call.
+  /// The card was closed or its Record pressed: it stays away for the rest of this call.
   public mutating func dismiss() {
     showing = nil
   }

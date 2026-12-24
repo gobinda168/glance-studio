@@ -62,7 +62,7 @@ struct AutomationsLibraryTabView: View {
     @ObservedObject var controller: AutomationsLibraryTabController
 
     var body: some View {
-        HSplitView {
+        StudioColumns {
             AutomationsLibraryPage(agents: controller.agents)
                 .frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
                 .overlay(alignment: .bottomTrailing) {

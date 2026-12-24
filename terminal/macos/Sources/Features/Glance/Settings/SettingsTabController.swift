@@ -75,7 +75,7 @@ struct SettingsTabView: View {
             if tabSidebar.isOpen {
                 SidebarColumn()
             }
-            HSplitView {
+            StudioColumns {
                 SettingsPage()
                     .frame(minWidth: 300, maxWidth: .infinity, maxHeight: .infinity)
                     .background(StudioColors.background)

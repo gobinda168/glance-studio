@@ -11,7 +11,7 @@ struct HomeTabView: View {
             if tabSidebar.isOpen {
                 SidebarColumn()
             }
-            HSplitView {
+            StudioColumns {
                 HomeView(model: controller.model)
                     .frame(minWidth: 300, maxWidth: .infinity, maxHeight: .infinity)
                     .overlay(alignment: .bottomTrailing) {

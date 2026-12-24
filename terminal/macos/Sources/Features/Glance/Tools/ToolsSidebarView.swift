@@ -316,7 +316,7 @@ struct ToolsSidebarView: View {
             openClaudeAI()
             note = "Reconnect \(server.title) there, then press Check again."
         case .signIn:
-            EditorBridgeActions.openTerminalTab(cwd: NSHomeDirectory(), near: window, input: "claude \"/mcp\"\n")
+            TabSidebarModel.openTerminalTab(cwd: NSHomeDirectory(), near: window, input: "claude \"/mcp\"\n")
             note = "In the new terminal tab, choose \(server.name) and Authenticate. Then come back and press "
                 + "Check again."
         case .retry:
@@ -352,7 +352,7 @@ struct ToolsSidebarView: View {
             note = "Couldn't prepare the request: \(error.localizedDescription)"
             return
         }
-        EditorBridgeActions.openTerminalTab(cwd: NSHomeDirectory(), near: window,
+        TabSidebarModel.openTerminalTab(cwd: NSHomeDirectory(), near: window,
                                             input: ToolsCatalog.fixCommand(promptFile: file))
         note = "Claude Code is open in a new terminal tab with the error. Press Reconnect here once it's fixed."
     }

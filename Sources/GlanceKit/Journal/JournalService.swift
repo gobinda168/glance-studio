@@ -60,7 +60,6 @@ public final class JournalService: ObservableObject {
   private var draftQueue: [(day: JournalDay, announce: Bool)] = []
   private var currentDraft: JournalDay?
   private var runs: [JournalDay: ClaudeOneShot.Run] = [:]
-  private var panel: NudgePanel?
   private var helperPass: HelperPass?
   private var collectionID = 0
   private var helperWired = false
@@ -406,18 +405,18 @@ public final class JournalService: ObservableObject {
 
   // MARK: The nudge
 
+  private static let card = "journal"
+
   private func showNudge(_ day: JournalDay, headline: String) {
-    let panel = self.panel ?? NudgePanel()
-    self.panel = panel
-    panel.onAction = { [weak self] action, _ in
+    var face = CardFace(mark: .icon(.journal), who: "Journal", status: .age(Date()))
+    (face.waits, face.title, face.body, face.answers) = (true, "Your day is ready", headline, [.init("Review")])
+    NoticeCards.shared.show(Self.card, face) { [weak self] act, _ in
       self?.hideNudge()
-      if action == .review { self?.onReview?(day) }
+      if act == .answer(0) { self?.onReview?(day) }
     }
-    panel.show(Nudge(id: "journal:\(day.key)", dot: GlanceColor.coral, start: Date(), timeRange: "",
-                     title: "Your day is ready", meta: headline, actions: [.review], label: "Recap"), arriving: true)
   }
 
-  private func hideNudge() { panel?.hide() }
+  private func hideNudge() { NoticeCards.shared.drop(Self.card) }
 
   // MARK: Reading
 

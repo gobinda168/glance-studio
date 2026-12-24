@@ -12,7 +12,6 @@ public final class SettingsModel {
   public private(set) var terminalsAlwaysShown = Prefs.terminalsAlwaysShown
   public private(set) var editorsEnabled = Prefs.editorsEnabled
   public private(set) var surfaces = Prefs.surfaces
-  public private(set) var editorKind = Prefs.editorKind
   public private(set) var formatOnSave = Prefs.formatOnSave
   public private(set) var suggestions = Prefs.suggestions
   public private(set) var showHomeAtLaunch = Prefs.showHomeAtLaunch
@@ -22,6 +21,10 @@ public final class SettingsModel {
   public private(set) var responseStyle = Prefs.responseStyle
   public private(set) var pullRequestsAutoClaude = Prefs.pullRequestsAutoClaude
   public private(set) var micStatus = AVAuthorizationStatus.notDetermined
+  /// The microphones connected, the one chosen (nil: Glance picks), and the one it listens with.
+  public private(set) var microphones: [Microphone] = []
+  public private(set) var microphone = Prefs.microphone
+  public private(set) var microphoneInUse: Microphone?
   public private(set) var accessibilityGranted = false
   public private(set) var fnUsage = FnUsage.unknown
   @ObservationIgnored public var onDictationToggle: ((Bool) -> Void)?
@@ -49,6 +52,7 @@ public final class SettingsModel {
   public func refresh() {
     refreshVoice()
     micStatus = AVCaptureDevice.authorizationStatus(for: .audio)
+    refreshMicrophones()
     accessibilityGranted = AXIsProcessTrusted()
     fnUsage = Prefs.fnUsage
     dictationEnabled = Prefs.dictationEnabled
@@ -247,11 +251,6 @@ public final class SettingsModel {
     }
   }
 
-  public func setEditorKind(_ kind: EditorKind) {
-    editorKind = kind
-    Prefs.editorKind = kind
-  }
-
   public func setFormatOnSave(_ on: Bool) {
     formatOnSave = on
     Prefs.formatOnSave = on
@@ -328,6 +327,17 @@ public final class SettingsModel {
     editorsEnabled = enabled
     Prefs.editorsEnabled = enabled
     onEditorsToggle?(enabled)
+  }
+
+  public func setMicrophone(_ id: String?) {
+    microphone = id
+    Prefs.microphone = id
+    refreshMicrophones()
+  }
+
+  private func refreshMicrophones() {
+    microphones = Microphone.connected()
+    microphoneInUse = Microphone.inUse(of: microphones)
   }
 
   public func setDictationEnabled(_ enabled: Bool) {

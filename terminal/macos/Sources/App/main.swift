@@ -14,8 +14,7 @@ for key in ClaudeMods.otherTerminalMarkers(in: ProcessInfo.processInfo.environme
 
 // GLANCE: every `claude` in Studio loads Glance's mods (glance-replies). Set before ghostty_init: libghostty takes its
 // copy of the environment there, and the shells it starts get that copy, not a later setenv. The mods run from a copy
-// in Caches, not Application Support: it is made again at every launch, and an Application Support folder made this
-// early would stop the old Glance Terminal folder moving over (EditorServerManager).
+// in Caches: it is made again at every launch.
 if let resources = Bundle.main.resourceURL {
     let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
     ClaudeMods.export(from: resources.appendingPathComponent("mods"),
@@ -31,9 +30,9 @@ if MainActor.assumeIsolated({ StudioFeatures.shared.isOn(.automations) }) {
     ClaudePluginDir.export(cli: Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/glance").path)
 }
 
-// GLANCE: per-launch Claude folders: the session links each terminal's SessionStart hook writes, and the Glance
-// Humanize plugin a Humanize terminal loads (spec 2026-10-11-humanize-summaries-design.md). StudioFeatures (read just
-// above) has set Prefs.summariesOn, which the Response style depends on.
+// GLANCE: per-launch Claude folders: the session links each terminal's SessionStart hook writes, and the response
+// style plugin a terminal loads (spec 2026-10-11-humanize-summaries-design.md). StudioFeatures (read just
+// above) has set Prefs.summariesOn and shortRepliesOn, which the Response style depends on.
 StudioClaudeFolders.prepare()
 
 // Initialize Ghostty global state. We do this once right away because the

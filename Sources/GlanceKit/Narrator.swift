@@ -49,11 +49,13 @@ final class Narrator {
   private let timePitch = AVAudioUnitTimePitch()
   /// Voice speed, 0.75× to 1.5×; applies immediately, also to the paragraph playing.
   var rate: Float = 1 { didSet { timePitch.rate = rate } }
+  /// How high it sounds, 1 as it was recorded; applies as `rate` does.
+  var pitch = 1.0 { didSet { timePitch.pitch = Float(1200 * log2(pitch)) } }
   private var playerFormat: AVAudioFormat?
   private var tapInstalled = false
   private var generation = 0
   /// The paragraph playing first, then at most one fetched ahead.
-  private var scheduled: [(segment: Segment, duration: TimeInterval)] = []
+  private var scheduled: [(segment: Segment, duration: TimeInterval, lips: PetLips?)] = []
   private var synthesisDone = false
   private var playbackWaiters: [CheckedContinuation<Void, Never>] = []
   private var lastVoice: (kind: VoiceTier, failure: TTSFailure?)?
@@ -75,9 +77,9 @@ final class Narrator {
         // Fetch N+1 while N plays, and no further.
         while gen == generation, scheduled.count >= 2 { await waitForPlayback() }
         guard gen == generation else { return }
-        let buffers = await audio(for: index, in: segments, gen)
+        let (buffers, lips) = await audio(for: index, in: segments, gen)
         guard gen == generation else { return }
-        if !buffers.isEmpty { schedule(segments[index], buffers, gen) }
+        if !buffers.isEmpty { schedule(segments[index], buffers, lips, gen) }
       }
       synthesisDone = true
       finishIfDone(gen)
@@ -108,13 +110,26 @@ final class Narrator {
     isPaused.toggle()
   }
 
+  /// The mouth that goes with what is heard now; nil while nothing is.
+  /// shortcut: right for the first segment only (the orb's voice speaks one at a time); a longer text would need the time
+  /// the segments before it took.
+  var mouth: CGSize? {
+    guard isSpeaking, !isPaused, let now = scheduled.first else { return nil }
+    guard let lips = now.lips, let rendered = player.lastRenderTime, let time = player.playerTime(forNodeTime: rendered)
+    else { return PetLips.mouth(loudness: level.value) }
+    // The player's clock is the recording's own, ahead of the ear by what the pitch unit and the output hold (measured).
+    // The mouth is there a little before the sound.
+    let behind = timePitch.auAudioUnit.latency + engine.outputNode.presentationLatency + 0.03 - 0.045
+    return lips.mouth(at: Double(time.sampleTime) / time.sampleRate - behind * Double(rate))
+  }
+
   // MARK: - Choosing a voice
 
   /// The cloud voice when one is chosen, the budget allows and the request works; otherwise Kokoro; the Mac voice only
   /// when Kokoro can't speak. Some voice reads every paragraph, so nothing is skipped. A request that comes back after
   /// `stop()` (generation changed) still counts what it cost, but leaves the budget, the voice chip and the shared
   /// synthesizer to the reply that replaced it.
-  private func audio(for index: Int, in segments: [Segment], _ gen: Int) async -> [AVAudioPCMBuffer] {
+  private func audio(for index: Int, in segments: [Segment], _ gen: Int) async -> ([AVAudioPCMBuffer], PetLips?) {
     let text = segments[index].text
     var reason: TTSFailure?
     if let cloud {
@@ -125,11 +140,11 @@ final class Narrator {
           let result = try await cloud.audio(for: text, previous: context.previous, next: context.next)
           budget.spent(result.billed)
           if result.billed > 0 { onBilled?(result.billed) }
-          guard gen == generation else { return [] }
+          guard gen == generation else { return ([], nil) }
           report(.cloud, nil)
-          return result.buffers
+          return (result.buffers, nil)
         } catch {
-          guard gen == generation else { return [] }
+          guard gen == generation else { return ([], nil) }
           let failure = error as? TTSFailure ?? .network(error.localizedDescription)
           budget.failed(failure)
           reason = failure
@@ -142,21 +157,21 @@ final class Narrator {
   }
 
   /// Kokoro, then the Mac voice. `reason` is why the cloud voice isn't reading, nil when there's none.
-  private func local(_ text: String, reason: TTSFailure?, _ gen: Int) async -> [AVAudioPCMBuffer] {
+  private func local(_ text: String, reason: TTSFailure?, _ gen: Int) async -> ([AVAudioPCMBuffer], PetLips?) {
     var reason = reason
     if VoiceTier.next(after: .cloud, kokoroAvailable: kokoro != nil) == .kokoro, let kokoro {
       do {
-        let buffers = try await kokoro.audio(for: text, voice: kokoroVoice)
-        guard gen == generation else { return [] }
+        let audio = try await kokoro.audio(for: text, voice: kokoroVoice)
+        guard gen == generation else { return ([], nil) }
         report(.kokoro, reason)
-        return buffers
+        return (audio.buffers, audio.lips)
       } catch {
-        guard gen == generation else { return [] }
+        guard gen == generation else { return ([], nil) }
         reason = error as? TTSFailure ?? .unavailable("Glance Voice: \(error.localizedDescription)")
       }
     }
     report(.mac, reason)
-    return await system.audio(for: text)
+    return (await system.audio(for: text), nil)
   }
 
   private func report(_ kind: VoiceTier, _ failure: TTSFailure?) {
@@ -167,7 +182,7 @@ final class Narrator {
 
   // MARK: - Playback
 
-  private func schedule(_ segment: Segment, _ buffers: [AVAudioPCMBuffer], _ gen: Int) {
+  private func schedule(_ segment: Segment, _ buffers: [AVAudioPCMBuffer], _ lips: PetLips?, _ gen: Int) {
     var buffers = buffers
     // Reconnecting the player would cut off the paragraph playing, so a mid-reply change of voice is resampled to
     // the format already in use.
@@ -180,7 +195,7 @@ final class Narrator {
     let frames = buffers.reduce(0.0) { $0 + Double($1.frameLength) }
     let duration = frames / buffers[0].format.sampleRate / Double(max(rate, 0.1))
     let startsNow = scheduled.isEmpty
-    scheduled.append((segment, duration))
+    scheduled.append((segment, duration, lips))
     for (index, buffer) in buffers.enumerated() {
       if index == buffers.count - 1 {
         player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { @Sendable [weak self] _ in

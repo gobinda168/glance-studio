@@ -90,9 +90,10 @@ final class TerminalRestorableState: TerminalRestorable {
         internalState.glanceMode
     }
 
-    // GLANCE: the browser column.
-    var glanceBrowserColumn: BrowserColumnSaved? {
-        internalState.glanceBrowserColumn
+    // GLANCE: the terminals' browsers by terminal id; a state from before each had its own gives its one to the focused.
+    var glanceBrowsers: [String: BrowserColumnSaved] {
+        BrowserColumnSaved.byTerminal(internalState.glanceBrowsers, shared: internalState.glanceBrowserColumn,
+                                      focused: focusedSurface, terminals: surfaceTree.map(\.id.uuidString))
     }
 
     /// Internal State we use to perform unit tests
@@ -199,13 +200,12 @@ class TerminalWindowRestoration: NSObject, NSWindowRestoration {
 
         // GLANCE: back in the Glance view if it was showing.
         if state.glanceMode == true { MainActor.assumeIsolated { c.glanceMode = true } }
-        // GLANCE: the browser column's tabs come back parked; they load when the column shows.
-        if let column = state.glanceBrowserColumn {
-            MainActor.assumeIsolated {
-                guard StudioFeatures.shared.isOn(.browserColumn) else { return }
-                c.browserColumn.restore(column)
-                c.browserColumnOpen = column.open
-            }
+        // GLANCE: each terminal's browser comes back with its tabs parked; they load when it shows.
+        MainActor.assumeIsolated {
+            guard StudioFeatures.shared.isOn(.browserColumn) else { return }
+            let browsers = state.glanceBrowsers
+            for view in c.surfaceTree { if let saved = browsers[view.id.uuidString] { view.browser.restore(saved) } }
+            c.syncBrowserColumn()
         }
 
         // Setup our restored state on the controller

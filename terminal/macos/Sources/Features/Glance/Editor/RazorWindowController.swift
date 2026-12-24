@@ -9,9 +9,8 @@ import SwiftUI
 final class RazorWindowController: NSWindowController, NSWindowDelegate, EditorTab, GlancePaneOwner, ObservableObject {
     let root: String
     let web: EditorWeb
-    var tabKind: String { EditorKind.razor.rawValue }
-    var editorKind: EditorKind { .razor }
-    var currentFile: String? { web.openPath }
+    static let kind = "razor"
+    var tabKind: String { Self.kind }
     var tabKey: String { root }
     @Published var glancePaneOpen: Bool = GlanceTerminalHost.paneOpenDefault
     @Published var glancePlacement: PaneLayout.Placement?

@@ -6,7 +6,7 @@ import GlanceCore
 /// panel"): the thread around it, the AI chips' streamed answer, and the composer's Send. Each step switches on the
 /// notice's source: GitHub reads and replies through `gh`; Slack reads, thinks and replies only through `claude` with the
 /// user's Slack MCP connector (each run allowed only the Slack tools its step needs, every other Slack tool denied).
-/// Nothing is ever sent except by `send()`, which only the Send button calls.
+/// Nothing is ever sent except by `send()`: the Send button, or the user's clear yes to the pet (`PetMessageModel`).
 @MainActor
 public final class QuickReplyModel: ObservableObject {
   public enum SendResult: Equatable, Sendable {
@@ -14,7 +14,25 @@ public final class QuickReplyModel: ObservableObject {
     case failed(String)
   }
 
+  /// What it runs outside Glance: tests put their own here.
+  struct Outside {
+    var claude: @MainActor (_ prompt: String, _ tools: [String], _ disallowed: [String], _ model: String?,
+                            _ onEvent: @escaping @MainActor (ClaudeRunner.Event) -> Void) -> ClaudeOneShot.Run
+    var gh: @Sendable (_ arguments: [String]) -> Result<Data, PullRequests.Failure>
+    var slack: @MainActor () -> SlackMCP.Status?
+
+    @MainActor static var live: Outside {
+      Outside(claude: { ClaudeRunner.run(prompt: $0, tools: $1, disallowed: $2, model: $3, onEvent: $4) },
+              gh: { GitHubCLI.run(PullRequests.executable(), $0, timeout: 30) }, slack: { SlackMCPProbe.shared.status })
+    }
+  }
+
   public let notice: Notice
+  private let outside: Outside
+  /// The pet's: its Claude runs read only what is already here, with no tools.
+  private let toolless: Bool
+  /// The Develop menu's made-up message: never looked up, never sent.
+  private var isTest: Bool { notice.meta["test"] != nil }
   /// The conversation, oldest first.
   @Published public private(set) var thread: [QuickReply.Message] = []
   @Published public private(set) var loading = false
@@ -35,6 +53,8 @@ public final class QuickReplyModel: ObservableObject {
   @Published public var draft = ""
   @Published public private(set) var sending = false
   @Published public private(set) var sendResult: SendResult?
+  /// The last send didn't say whether it posted: trying again could post twice.
+  @Published public private(set) var maybeSent = false
   /// Bumped when the composer should take the keyboard (a draft just landed in it).
   @Published public private(set) var focusRequest = 0
   /// The composer's text before the last "Ask Claude" or dictation changed it, for Undo; nil until one of those changes it.
@@ -50,6 +70,11 @@ public final class QuickReplyModel: ObservableObject {
 
   /// Send went through: the panel shows "Sent" and closes.
   var onSent: (() -> Void)?
+  /// The thread is here (or isn't coming).
+  var onLoaded: (() -> Void)?
+  /// A Claude run ended, with its answer in place; `false`: it failed (`aiError`).
+  var onAnswer: ((QuickReply.Action, Bool) -> Void)?
+  var onSendEnded: ((SendResult) -> Void)?
 
   /// Every gh run, in order: a private serial queue, never a global one.
   private static let queue = DispatchQueue(label: "dev.glance.QuickReply", qos: .userInitiated)
@@ -66,8 +91,10 @@ public final class QuickReplyModel: ObservableObject {
   /// Slack: Send was pressed before the message was found; it goes once the resolve run ends.
   private var pendingSend: String?
 
-  public init(notice: Notice) {
-    self.notice = notice
+  public convenience init(notice: Notice) { self.init(notice: notice, toolless: false, outside: .live) }
+
+  init(notice: Notice, toolless: Bool, outside: Outside) {
+    (self.notice, self.toolless, self.outside) = (notice, toolless, outside)
   }
 
   // MARK: The thread
@@ -76,6 +103,11 @@ public final class QuickReplyModel: ObservableObject {
   public func load() {
     guard !loaded else { return }
     loaded = true
+    guard !isTest else {
+      thread = [QuickReply.Message(author: notice.title, text: notice.preview, ts: nil)]
+      onLoaded?()
+      return
+    }
     switch notice.source {
     case .github: loadGitHub()
     case .slack: loadSlack()
@@ -96,8 +128,7 @@ public final class QuickReplyModel: ObservableObject {
     aiTool = nil
     let prompt = QuickReply.prompt(action, notice: notice, thread: thread, canReadSlack: canReadSource)
     let tools = aiTools
-    run = ClaudeRunner.run(prompt: prompt, tools: tools, disallowed: slackDisallowed(allowing: tools),
-                           model: nil) { [weak self] event in
+    run = outside.claude(prompt, tools, slackDisallowed(allowing: tools), nil) { [weak self] event in
       self?.handle(event, for: action)
     }
   }
@@ -116,8 +147,7 @@ public final class QuickReplyModel: ObservableObject {
     let prompt = QuickReply.refinePrompt(notice: notice, thread: thread, draft: draft, instruction: instruction,
                                          canReadSlack: canReadSource)
     let tools = aiTools
-    run = ClaudeRunner.run(prompt: prompt, tools: tools, disallowed: slackDisallowed(allowing: tools),
-                           model: nil) { [weak self] event in
+    run = outside.claude(prompt, tools, slackDisallowed(allowing: tools), nil) { [weak self] event in
       self?.handle(event, for: .refine)
     }
   }
@@ -142,7 +172,8 @@ public final class QuickReplyModel: ObservableObject {
 
   /// Whether the AI may read the source itself (Slack's read tools); GitHub's thread is all in the prompt.
   private var canReadSource: Bool {
-    switch notice.source {
+    guard !toolless else { return false }
+    return switch notice.source {
     case .slack: slackStatus.map { !$0.readTools.isEmpty } ?? false
     default: false
     }
@@ -150,7 +181,8 @@ public final class QuickReplyModel: ObservableObject {
 
   /// MCP tools an AI chip may use: Slack's read tools for a Slack notice, none otherwise.
   private var aiTools: [String] {
-    switch notice.source {
+    guard !toolless else { return [] }
+    return switch notice.source {
     case .slack: slackStatus?.readTools ?? []
     default: []
     }
@@ -190,11 +222,13 @@ public final class QuickReplyModel: ObservableObject {
       } else {
         aiText = text.trimmingCharacters(in: .whitespacesAndNewlines)
       }
+      onAnswer?(action, aiError == nil)
     case .failed(let message):
       run = nil
       aiRunning = nil
       aiTool = nil
       aiError = message
+      onAnswer?(action, false)
     }
   }
 
@@ -252,12 +286,20 @@ public final class QuickReplyModel: ObservableObject {
     !sending && !refining && sendResult != .sent && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
 
-  /// Sends the composer's text as a reply. Only the Send button (or ⌘↩) calls this.
+  /// Why a reply can't go from here, when that's already known: the pet then doesn't offer to send.
+  public var cannotSend: String? {
+    guard notice.source == .slack, !isTest, let status = outside.slack(), !status.connected, !status.pending else { return nil }
+    return Self.slackNotConnected
+  }
+
+  /// Sends the composer's text as a reply. Only the Send button, ⌘↩ and `PetMessageModel` call this.
   public func send() {
     guard canSend else { return }
     let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
     sending = true
     sendResult = nil
+    maybeSent = false
+    guard !isTest else { return finishSend(.failed("This is a test message, so nothing was sent.")) }
     switch notice.source {
     case .github: sendGitHub(text)
     case .slack: sendSlack(text)
@@ -266,9 +308,11 @@ public final class QuickReplyModel: ObservableObject {
     }
   }
 
-  private func finishSend(_ result: SendResult) {
+  private func finishSend(_ result: SendResult, maybe: Bool = false) {
     sending = false
+    maybeSent = maybe
     sendResult = result
+    defer { onSendEnded?(result) }
     guard result == .sent else { return }
     let hub = NotificationHub.shared
     if let row = hub.book.rows(filter: notice.source, showDone: true).first(where: { $0.id == notice.threadKey }) {
@@ -287,6 +331,9 @@ public final class QuickReplyModel: ObservableObject {
       resolveRun = nil
     }
     onSent = nil
+    onLoaded = nil
+    onAnswer = nil
+    onSendEnded = nil
   }
 
   // MARK: Slack
@@ -306,7 +353,7 @@ public final class QuickReplyModel: ObservableObject {
 
   /// The Slack connector, when Claude Code has it.
   private var slackStatus: SlackMCP.Status? {
-    guard let status = SlackMCPProbe.shared.status, status.connected else { return nil }
+    guard let status = outside.slack(), status.connected else { return nil }
     return status
   }
 
@@ -330,7 +377,7 @@ public final class QuickReplyModel: ObservableObject {
     // The panel may open before the connector check has ever run, or after one that found no Slack (the answer is
     // kept for the run of the app, and the user may have connected Slack since): check, and read the thread after.
     let probe = SlackMCPProbe.shared
-    if probe.status?.connected != true {
+    if outside.slack()?.connected != true {
       probeWatch = probe.$status.dropFirst().first { $0 != nil }.sink { [weak self] _ in
         self?.probeWatch = nil
         self?.loadedSlack()
@@ -342,7 +389,7 @@ public final class QuickReplyModel: ObservableObject {
   }
 
   private func loadedSlack() {
-    if let found = Self.slackFound[notice.id] {
+    if let found = Self.slackFound[notice.id], QuickReply.holds(found, notice) {
       slack = found
       if !found.messages.isEmpty { thread = found.messages }
       return
@@ -353,9 +400,8 @@ public final class QuickReplyModel: ObservableObject {
   private func resolveSlack() {
     guard let status = slackStatus, !status.readTools.isEmpty else { return finishResolve(nil) }
     loading = true
-    resolveRun = ClaudeRunner.run(prompt: QuickReply.resolvePrompt(notice), tools: status.readTools,
-                                  disallowed: status.disallowed(allowing: status.readTools),
-                                  model: "haiku") { event in
+    resolveRun = outside.claude(QuickReply.resolvePrompt(notice), status.readTools,
+                                status.disallowed(allowing: status.readTools), "haiku") { event in
       // Held until the run ends, so a Send waiting on it still goes after the panel closes.
       switch event {
       case .done(let answer): self.finishResolve(QuickReply.slackThread(from: answer))
@@ -368,6 +414,9 @@ public final class QuickReplyModel: ObservableObject {
   private func finishResolve(_ found: QuickReply.SlackThread?) {
     resolveRun = nil
     loading = false
+    defer { onLoaded?() }
+    // Another conversation than the one on screen is no answer at all.
+    let found = found.flatMap { QuickReply.holds($0, notice) ? $0 : nil }
     if let found {
       slack = found
       Self.slackFound[notice.id] = found
@@ -396,18 +445,23 @@ public final class QuickReplyModel: ObservableObject {
     guard let slack, let status = slackStatus, !status.sendTools.isEmpty else {
       return finishSend(.failed(slackFailure))
     }
-    ClaudeRunner.run(prompt: QuickReply.sendPrompt(text: text, channel: slack.channel, threadTS: slack.replyTS),
-                     tools: status.sendTools, disallowed: status.disallowed(allowing: status.sendTools),
-                     model: "haiku") { event in
+    _ = outside.claude(QuickReply.sendPrompt(text: text, channel: slack.channel, threadTS: slack.replyTS),
+                       status.sendTools, status.disallowed(allowing: status.sendTools), "haiku") { event in
       // Held until the run ends: a reply that went is marked read even when the panel closed meanwhile.
       switch event {
       case .done(let answer):
-        self.finishSend(QuickReply.sent(from: answer).ok ? .sent : .failed(Self.slackSendFailure))
-      case .failed:
-        self.finishSend(.failed(Self.slackSendFailure))
+        if QuickReply.sent(from: answer).ok { return self.finishSend(.sent) }
+        if QuickReply.refused(answer) { return self.finishSend(.failed(Self.slackSendFailure)) }
+        self.finishMaybeSent()
+      case .failed: self.finishMaybeSent()
       case .text, .tool: break
       }
     }
+  }
+
+  private func finishMaybeSent() {
+    let place = notice.place.flatMap { $0.contains("#") ? $0 : nil } ?? "your chat with \(notice.title)"
+    finishSend(.failed("It may have been sent. Check \(place) before you try again."), maybe: true)
   }
 
   // MARK: GitHub
@@ -456,7 +510,7 @@ public final class QuickReplyModel: ObservableObject {
       return
     }
     loading = true
-    let gh = PullRequests.executable()
+    let gh = outside.gh
     Self.queue.async { [weak self] in
       let result = Self.fetchThread(gh: gh, target: target, remembered: remembered)
       DispatchQueue.main.async {
@@ -466,21 +520,20 @@ public final class QuickReplyModel: ObservableObject {
   }
 
   /// The comment again (its body may have been edited, and the notice keeps only one line of it), then its thread.
-  nonisolated private static func fetchThread(gh: String?, target: GitHubTarget, remembered: GitHubNotices.Comment?)
+  nonisolated private static func fetchThread(gh: (_ arguments: [String]) -> Result<Data, PullRequests.Failure>, target: GitHubTarget, remembered: GitHubNotices.Comment?)
     -> GitHubThread {
     var comment = remembered
     var failure: PullRequests.Failure?
     if let remembered {
       let kind = remembered.isReview ? "pulls" : "issues"
-      switch GitHubCLI.run(gh, ["api", "repos/\(target.repository)/\(kind)/comments/\(remembered.id)"]) {
+      switch gh(["api", "repos/\(target.repository)/\(kind)/comments/\(remembered.id)"]) {
       case .success(let data): comment = GitHubNotices.comment(data) ?? remembered
       case .failure(let error): failure = error
       }
     }
     // A review thread lives in the PR's review comments; everything else in the conversation.
     let isReview = target.isPullRequest && comment?.isReview == true
-    switch GitHubCLI.run(gh, GitHubNotices.threadArguments(repository: target.repository, number: target.number,
-                                                           isReview: isReview)) {
+    switch gh(GitHubNotices.threadArguments(repository: target.repository, number: target.number, isReview: isReview)) {
     case .success(let data):
       let comments = GitHubNotices.threadComments(data, around: comment, isReview: isReview)
       return GitHubThread(comment: comment, comments: comments, failure: nil)
@@ -491,6 +544,7 @@ public final class QuickReplyModel: ObservableObject {
 
   private func finishLoad(_ result: GitHubThread) {
     loading = false
+    defer { onLoaded?() }
     comment = result.comment
     location = Self.location(result.comment)
     var comments = result.comments
@@ -511,13 +565,15 @@ public final class QuickReplyModel: ObservableObject {
                                                   inReplyTo: nil, isReview: false, createdAt: nil)
     let arguments = GitHubNotices.replyArguments(repository: target.repository, number: target.number,
                                                  comment: anchor, body: text)
-    let gh = PullRequests.executable()
+    let gh = outside.gh
     Self.queue.async { [weak self] in
-      let result = GitHubCLI.run(gh, arguments)
+      let result = gh(arguments)
       DispatchQueue.main.async {
         MainActor.assumeIsolated {
           switch result {
           case .success: self?.finishSend(.sent)
+          case .failure(.failed(let reason)) where !reason.contains("HTTP 4") && !reason.contains("error connecting"):
+            self?.finishMaybeSent() // stopped, or no answer
           case .failure(let failure): self?.finishSend(.failed(Self.message(failure)))
           }
         }

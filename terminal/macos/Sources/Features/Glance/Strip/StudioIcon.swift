@@ -30,6 +30,18 @@ struct StudioIcon: View {
     }
 }
 
+extension StudioIcon {
+    /// The icon for an AppKit menu item: a template, so the menu colours it, highlighted row included.
+    @MainActor
+    static func menuImage(_ name: StudioIcons.Name, size: CGFloat = 15) -> NSImage? {
+        let renderer = ImageRenderer(content: StudioIcon(name, size: size))
+        renderer.scale = NSScreen.screens.map(\.backingScaleFactor).max() ?? 2
+        let image = renderer.nsImage
+        image?.isTemplate = true
+        return image
+    }
+}
+
 /// An icon's shape on the 24-unit grid, scaled into its frame.
 private struct IconShape: Shape {
     let segments: [SVGPath.Segment]

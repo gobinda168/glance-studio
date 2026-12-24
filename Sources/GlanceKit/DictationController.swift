@@ -6,6 +6,8 @@ import GlanceCore
 /// assistant. The words go to it, not into the app in front; no pill shows (the card shows them).
 @MainActor
 public protocol VoiceDivert: AnyObject {
+  /// The microphone is about to open, before the hold is long enough to count.
+  func armed()
   /// fn held past the threshold: listening.
   func began()
   /// Words so far (Scribe only; Parakeet has none until the end).
@@ -17,6 +19,7 @@ public protocol VoiceDivert: AnyObject {
 }
 
 extension VoiceDivert {
+  public func armed() {}
   public func transcribing() {}
 }
 
@@ -39,6 +42,10 @@ public final class DictationController {
   /// Asked when fn goes down: a non-nil divert takes this hold (orb-channel card, orb assistant).
   public var divert: (() -> VoiceDivert?)?
   private var diverted: VoiceDivert?
+  /// Hold to talk on a card: this hold is its, whatever `divert` says.
+  private var pressed: VoiceDivert?
+  /// fn, or a card's Hold to talk, is down: nothing may be said.
+  public var isHolding: Bool { !gesture.isIdle }
   /// This hold is transcribed on this Mac (Parakeet), not by Scribe.
   private var localCapture = false
 
@@ -79,6 +86,22 @@ public final class DictationController {
     }
   }
 
+  /// A card's Hold to talk went down: the same as fn, for this divert.
+  public func press(for divert: VoiceDivert) {
+    guard gesture.isIdle, !awaitingFinal else { return divert.failed("") }
+    pressed = divert
+    apply(gesture.fnDown(at: Self.now))
+  }
+
+  /// How loud the microphone hears it now (RMS), for a chat that has no key to let go of.
+  public var loudness: Float { mic.level.value }
+
+  /// Listened, and there were no words.
+  static let nothingHeard = "Didn't catch that"
+
+  /// It came up: the words are made out (too short a press is dropped).
+  public func release() { apply(gesture.fnUp(at: Self.now)) }
+
   private static var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
   private func apply(_ action: FnGesture.Action?) {
@@ -98,7 +121,9 @@ public final class DictationController {
   private func arm() {
     // Still finishing the last hold (Scribe's final words, or Parakeet): this one is dropped, and its divert untouched.
     guard !awaitingFinal else { gesture.reset(); return }
-    diverted = divert?()
+    diverted = pressed ?? divert?()
+    pressed = nil
+    diverted?.armed()
     guard diverted != nil || shouldStart() else { gesture.reset(); return }
     if MicStream.permission == .notDetermined {
       gesture.reset()
@@ -192,7 +217,7 @@ public final class DictationController {
       target?.transcribing()
       Task { [weak self] in
         do {
-          let text = try await MeetingSpeechModels.shared.transcribe(samples)
+          let text = try await MeetingSpeechModels.shared.transcribe(samples, language: MeetingSpeechModels.spoken)
           guard let self, self.diverted === target else { return }
           self.finishDiverted(DictationText.finalize(text))
         } catch {
@@ -247,7 +272,7 @@ public final class DictationController {
     let text = DictationText.finalize(Self.join(committed, partial))
     teardown()
     if diverted != nil { return finishDiverted(text) }
-    guard !text.isEmpty else { showMessage("Didn't catch that"); return }
+    guard !text.isEmpty else { showMessage(Self.nothingHeard); return }
     switch sink.insert(text) {
     case .inserted:
       if Prefs.fnUsage.conflictsWithDictation, !Prefs.fnNoticeShown {
@@ -271,7 +296,7 @@ public final class DictationController {
     diverted = nil
     localCapture = false
     guard let target else { return }
-    if text.isEmpty { target.failed("Didn't catch that") } else { target.finished(text) }
+    if text.isEmpty { target.failed(Self.nothingHeard) } else { target.finished(text) }
   }
 
   /// A divert that took fn down but won't get the hold: it stops listening, with nothing to say.
@@ -283,7 +308,7 @@ public final class DictationController {
   }
 
   /// fn used as a modifier, Glance disabled, or a short tap: drop everything quietly.
-  func cancel() {
+  public func cancel() {
     stopTick()
     endHold()
     awaitingFinal = false

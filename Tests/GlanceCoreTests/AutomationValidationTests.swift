@@ -60,7 +60,7 @@ private func problems(_ edit: (inout AutomationManifest) -> Void,
     == "steps[0].id: `fetch.log` must be letters, digits, _ or - (no dots)")
   #expect(problems { $0.steps[0].claude = "prompts/fix.md" }
     == ["steps[0]: has run and claude; a step does one thing"])
-  #expect(problems { $0.steps[0].run = nil } == ["steps[0]: needs one of run, claude or automation"])
+  #expect(problems { $0.steps[0].run = nil } == ["steps[0]: needs one of run, claude, automation or ask"])
   #expect(problems { $0.steps = [] } == ["steps: needs at least one step"])
 }
 

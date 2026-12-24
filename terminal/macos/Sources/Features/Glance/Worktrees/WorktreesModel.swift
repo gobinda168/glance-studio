@@ -9,6 +9,8 @@ final class WorktreesModel: ObservableObject {
     static let shared = WorktreesModel()
 
     @Published private(set) var repos: [RepoTree] = []
+    /// Every read that finishes, changed or not.
+    let refreshed = PassthroughSubject<[RepoTree], Never>()
     private var timer: Timer?
     private var watchers = 0
     private var loading = false
@@ -41,6 +43,7 @@ final class WorktreesModel: ObservableObject {
                 MainActor.assumeIsolated {
                     WorktreesModel.shared.loading = false
                     if WorktreesModel.shared.repos != repos { WorktreesModel.shared.repos = repos }
+                    WorktreesModel.shared.refreshed.send(repos)
                 }
             }
         }

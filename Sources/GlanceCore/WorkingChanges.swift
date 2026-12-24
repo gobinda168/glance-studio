@@ -15,12 +15,6 @@ public enum WorkingChanges {
     }
 
     public var isClean: Bool { files == 0 }
-
-    /// "25 files uncommitted in glance: 282 lines added, 385 removed", for the tooltip and VoiceOver.
-    public func sentence(folder: String) -> String {
-      "\(files) \(files == 1 ? "file" : "files") uncommitted in \(folder): "
-        + "\(additions) \(additions == 1 ? "line" : "lines") added, \(deletions) removed"
-    }
   }
 
   /// git only reads: a refresh every few seconds mustn't hold `index.lock` while a commit wants it.

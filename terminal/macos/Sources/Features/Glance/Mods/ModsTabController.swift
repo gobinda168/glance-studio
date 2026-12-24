@@ -72,7 +72,7 @@ struct ModsTabView: View {
             if tabSidebar.isOpen && store.entry(named: navigation.selected) != nil {
                 SidebarColumn()
             }
-            HSplitView {
+            StudioColumns {
                 ModsPage()
                     .frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
                     .background(StudioColors.background)

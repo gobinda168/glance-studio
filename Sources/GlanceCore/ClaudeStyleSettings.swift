@@ -39,18 +39,24 @@ public enum ResponseStyle: String, CaseIterable, Sendable {
   case claudeDefault
   /// Glance Humanize (styles/humanize.md): outcome first, plain words, diagrams when they help.
   case humanize
+  /// Glance Short (styles/short.md): the answer in a line, a small picture, the choices with what is for and against each.
+  case short
 
   public static let defaultStyle = ResponseStyle.claudeDefault
 
-  /// The saved choice; anything missing or unknown is the default.
-  public init(stored: String?) {
-    self = stored.flatMap(ResponseStyle.init(rawValue:)) ?? .defaultStyle
+  /// The saved choice. `shortOn`: Hyperviz can draw a short reply (Command Center), so Short is offered, and is what someone
+  /// who never chose gets.
+  public static func chosen(_ stored: String?, shortOn: Bool) -> ResponseStyle {
+    stored.flatMap(ResponseStyle.init(rawValue:)).flatMap { choices(shortOn: shortOn).contains($0) ? $0 : nil } ?? (shortOn ? .short : .defaultStyle)
   }
+
+  public static func choices(shortOn: Bool) -> [ResponseStyle] { allCases.filter { shortOn || $0 != .short } }
 
   public var name: String {
     switch self {
     case .claudeDefault: "Claude Default"
     case .humanize: "Glance Humanize"
+    case .short: "Short"
     }
   }
 
@@ -61,6 +67,8 @@ public enum ResponseStyle: String, CaseIterable, Sendable {
     case .claudeDefault: "Claude's own voice. Nothing added."
     case .humanize: "Outcome first, plain language, diagrams when they help. Same tools and permissions. "
       + "Applies to new Claude sessions. It replaces an output style you picked with /output-style."
+    case .short: "The answer in a sentence or two, with a small picture. The steps stay one click away. Uses fewer tokens. "
+      + "Applies to new Claude sessions in terminals. It replaces an output style you picked with /output-style."
     }
   }
 }

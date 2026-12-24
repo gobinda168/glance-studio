@@ -105,7 +105,7 @@ struct NotificationsTabView: View {
             if tabSidebar.isOpen {
                 SidebarColumn()
             }
-            HSplitView {
+            StudioColumns {
                 NotificationsPage()
                     .frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
                     .background(StudioColors.background)

@@ -14,36 +14,28 @@ private func event(_ title: String, in minutes: Double, length: Double = 30, cal
 
 private let all = MeetingAgenda.Settings(calendarsOff: [])
 
-@Test func aMeetingIsDueWhenItStarts() {
+@Test func aMeetingIsPendingWhenItStarts() {
   let standup = event("Standup", in: 0)
-  #expect(MeetingAgenda.due([standup], now: t0, settings: all, state: .init()) == standup)
-  #expect(MeetingAgenda.due([standup], now: t0.addingTimeInterval(-1), settings: all, state: .init()) == nil)
+  #expect(MeetingAgenda.pending([standup], now: t0, settings: all, state: .init()).first == standup)
+  #expect(MeetingAgenda.pending([standup], now: t0.addingTimeInterval(-1), settings: all, state: .init()).isEmpty)
 }
 
-@Test func aMeetingPastItsCutoffIsNotDue() {
+@Test func aMeetingPastItsCutoffIsNotPending() {
   let standup = event("Standup", in: -10)
-  #expect(MeetingAgenda.due([standup], now: t0, settings: all, state: .init()) == nil)
-  #expect(MeetingAgenda.due([standup], now: t0.addingTimeInterval(-1), settings: all, state: .init()) == standup)
+  #expect(MeetingAgenda.pending([standup], now: t0, settings: all, state: .init()).isEmpty)
+  #expect(MeetingAgenda.pending([standup], now: t0.addingTimeInterval(-1), settings: all, state: .init()).first == standup)
 }
 
 @Test func allDayDeclinedAndCalendarsOffAreSkipped() {
   let events = [event("Holiday", in: -1, allDay: true), event("Nope", in: -1, declined: true),
                 event("Team", in: -1, calendar: "team")]
   let settings = MeetingAgenda.Settings(calendarsOff: ["team"])
-  #expect(MeetingAgenda.due(events, now: t0, settings: settings, state: .init()) == nil)
+  #expect(MeetingAgenda.pending(events, now: t0, settings: settings, state: .init()).isEmpty)
 }
 
-@Test func aClosedMeetingStaysPendingButIsNotDue() {
+@Test func aDoneMeetingIsNotPending() {
   let standup = event("Standup", in: -1)
-  let state = MeetingAgenda.State(closed: [standup.id], done: [])
-  #expect(MeetingAgenda.due([standup], now: t0, settings: all, state: state) == nil)
-  #expect(MeetingAgenda.pending([standup], now: t0, settings: all, state: state) == [standup])
-}
-
-@Test func aDoneMeetingIsNeitherDueNorPending() {
-  let standup = event("Standup", in: -1)
-  let state = MeetingAgenda.State(closed: [], done: [standup.id])
-  #expect(MeetingAgenda.due([standup], now: t0, settings: all, state: state) == nil)
+  let state = MeetingAgenda.State(done: [standup.id])
   #expect(MeetingAgenda.pending([standup], now: t0, settings: all, state: state).isEmpty)
 }
 
@@ -52,17 +44,17 @@ private let all = MeetingAgenda.Settings(calendarsOff: [])
   let early = event("Overrun", in: -5)
   let tie = event("A review", in: 0)
   #expect(MeetingAgenda.pending([late, tie, early], now: t0, settings: all, state: .init()) == [early, tie, late])
-  let done = MeetingAgenda.State(closed: [], done: [early.id])
-  #expect(MeetingAgenda.due([late, tie, early], now: t0, settings: all, state: done) == tie)
+  let done = MeetingAgenda.State(done: [early.id])
+  #expect(MeetingAgenda.pending([late, tie, early], now: t0, settings: all, state: done).first == tie)
 }
 
 @Test func occurrencesOfARepeatingMeetingAreSeparate() {
   let today = event("Standup", in: 0, id: "series")
   let tomorrow = event("Standup", in: 24 * 60, id: "series")
   #expect(today.id != tomorrow.id)
-  let state = MeetingAgenda.State(closed: [], done: [today.id])
+  let state = MeetingAgenda.State(done: [today.id])
   let later = t0.addingTimeInterval(24 * 3600)
-  #expect(MeetingAgenda.due([today, tomorrow], now: later, settings: all, state: state) == tomorrow)
+  #expect(MeetingAgenda.pending([today, tomorrow], now: later, settings: all, state: state).first == tomorrow)
 }
 
 @Test func wakeTimesAreTheStartThenTheCutoff() {

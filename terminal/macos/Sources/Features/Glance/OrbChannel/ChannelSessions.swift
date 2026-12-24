@@ -6,16 +6,15 @@ import GlanceCore
 /// the `claude`'s group. And whether that `claude` was started with the channel flag.
 @MainActor
 enum ChannelSessions {
+    /// The terminal a `claude` runs in, on screen or not.
+    static func terminal(claudePID: Int32) -> Ghostty.SurfaceView? {
+        let group = getpgid(claudePID)
+        guard group > 0 else { return nil }
+        return TerminalController.all.lazy.flatMap(\.surfaceTree).first { $0.surfaceModel?.foregroundPID == Int(group) }
+    }
+
     static func resolve(claudePID: Int32) -> (surface: String?, channel: Bool) {
         let arguments = ProcessArguments.read(pid: Int(claudePID))?.arguments ?? []
-        let channel = ChannelLaunch.hasChannel(arguments: arguments)
-        let group = getpgid(claudePID)
-        guard group > 0 else { return (nil, channel) }
-        for controller in TerminalController.all {
-            for view in controller.surfaceTree where view.surfaceModel?.foregroundPID == Int(group) {
-                return (view.id.uuidString, channel)
-            }
-        }
-        return (nil, channel)
+        return (terminal(claudePID: claudePID)?.id.uuidString, ChannelLaunch.hasChannel(arguments: arguments))
     }
 }

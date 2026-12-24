@@ -69,10 +69,13 @@ const any_path_space_segments =
 ;
 
 // Branch 1: URLs with explicit schemes (http, mailto, ftp, etc.).
-const scheme_url_branch =
-    "(?:" ++ url_schemes ++ ")" ++
+const scheme_url_rest =
     "(?:" ++ ipv6_url_pattern ++ "|" ++ scheme_url_chars ++ "+" ++ optional_bracketed_word_suffix ++ ")+" ++
     no_trailing_punctuation;
+
+const scheme_url_branch =
+    "(?:" ++ url_schemes ++ ")" ++
+    scheme_url_rest;
 
 const rooted_or_relative_path_prefix =
     \\(?:\.\.\/|\.\/|(?<!\w)~\/|(?:[\w][\w\-.]*\/)*(?<!\w)\$[A-Za-z_]\w*\/|\.[\w][\w\-.]*\/|(?<![\w~\/])\/(?!\/))
@@ -112,6 +115,13 @@ pub const regex =
     rooted_or_relative_path_branch ++
     "|" ++
     bare_relative_path_branch;
+
+/// Glance: only the web addresses `regex` finds, the links a plain click opens.
+/// A file path stays behind the modifier: a click on terminal text shouldn't
+/// open an editor tab.
+pub const web_regex =
+    "https?://" ++
+    scheme_url_rest;
 
 test "url regex" {
     const testing = std.testing;
@@ -513,5 +523,49 @@ test "url regex" {
             reg.deinit();
             return error.TestUnexpectedResult;
         } else |_| {}
+    }
+}
+
+test "web_regex matches web addresses and nothing else" {
+    const testing = std.testing;
+
+    try oni.testing.ensureInit();
+    var re = try oni.Regex.init(
+        web_regex,
+        .{},
+        oni.Encoding.utf8,
+        oni.Syntax.default,
+        null,
+    );
+    defer re.deinit();
+
+    const matches = [_]struct { input: []const u8, expect: []const u8 }{
+        .{
+            .input = "open http://localhost:3000/#admin=a7542807e4d7&lan=192.168.0.25 in Chrome",
+            .expect = "http://localhost:3000/#admin=a7542807e4d7&lan=192.168.0.25",
+        },
+        .{ .input = "see https://example.com/foo(bar), then", .expect = "https://example.com/foo(bar)" },
+        .{ .input = "(https://example.com)", .expect = "https://example.com" },
+        .{ .input = "http://[::1]:8080/x", .expect = "http://[::1]:8080/x" },
+    };
+    for (matches) |case| {
+        var reg = try re.search(case.input, .{});
+        defer reg.deinit();
+        const match = case.input[@intCast(reg.starts()[0])..@intCast(reg.ends()[0])];
+        try testing.expectEqualStrings(case.expect, match);
+    }
+
+    const others = [_][]const u8{
+        "Updated src/App.swift",
+        "/usr/local/bin/zsh",
+        "./build.sh",
+        "~/Code/glance",
+        "file:///tmp/a.txt",
+        "mailto:user@example.com",
+        "ssh://example.com",
+        "just some words",
+    };
+    for (others) |input| {
+        try testing.expectError(error.Mismatch, re.search(input, .{}));
     }
 }

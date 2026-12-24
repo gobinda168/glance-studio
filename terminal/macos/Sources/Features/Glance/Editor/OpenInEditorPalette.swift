@@ -66,7 +66,7 @@ final class OpenInEditorPalette: NSObject, NSWindowDelegate {
         let parent = self.parent
         close()
         let root = SessionMatch.normalize(folder, home: NSHomeDirectory())
-        EditorTabs.open(EditorTabs.preferredKind, root: root, from: parent, reuse: false)
+        EditorTabs.open(root: root, from: parent, reuse: false)
         HomeTabs.recordProject(from: root)
     }
 
@@ -81,7 +81,7 @@ final class OpenInEditorPalette: NSObject, NSWindowDelegate {
 
     private static func openChosen(_ folder: String, from parent: NSWindow?) {
         let root = SessionMatch.normalize(folder, home: NSHomeDirectory())
-        EditorTabs.open(EditorTabs.preferredKind, root: root, from: parent, reuse: false)
+        EditorTabs.open(root: root, from: parent, reuse: false)
         HomeTabs.recordProject(from: root)
     }
 
@@ -392,7 +392,7 @@ private struct FolderList: View {
             hint("↩", "open")
             hint("esc", "close")
             Spacer(minLength: 4)
-            Text("Opens in \(EditorTabs.preferredKind == .razor ? "Razor Code" : "GS Code")")
+            Text("Opens in Razor Code")
                 .font(.studio(11.5))
                 .foregroundStyle(StudioColors.muted)
         }

@@ -12,7 +12,7 @@ struct AutomationBuilderTabView: View {
             if tabSidebar.isOpen {
                 SidebarColumn()
             }
-            HSplitView {
+            StudioColumns {
                 AutomationBuilderPage(controller: controller)
                     .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
                     .background(StudioColors.background)

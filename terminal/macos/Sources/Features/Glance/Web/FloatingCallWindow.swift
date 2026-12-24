@@ -14,6 +14,8 @@ final class FloatingCallWindow: NSObject, NSWindowDelegate {
     private let panel: NSPanel
     private let webView: WKWebView
     private let attachBack: () -> Void
+    /// A page with no tab behind it: `attachBack` closes it.
+    private let ownPage: Bool
     /// The window's frame before it filled the screen; nil while it's small.
     private var smallFrame: NSRect?
     private var expandButton: NSButton?
@@ -22,10 +24,14 @@ final class FloatingCallWindow: NSObject, NSWindowDelegate {
     private var showsMobile = false
 
     /// Takes `webView` out of its tab and floats it. `attachBack` runs when the user asks for the page back.
-    init(webView: WKWebView, title: String, attachBack: @escaping () -> Void) {
+    /// `ownPage`: it was in no tab. It opens larger, on its desktop site, and closing the window is all there is.
+    init(webView: WKWebView, title: String, ownPage: Bool = false, attachBack: @escaping () -> Void) {
         self.webView = webView
         self.attachBack = attachBack
-        panel = NSPanel(contentRect: NSRect(origin: .zero, size: Self.size),
+        self.ownPage = ownPage
+        let area = Self.screen?.visibleFrame.size ?? Self.size
+        let size = ownPage ? NSSize(width: min(960, area.width * 0.6), height: min(640, area.height * 0.7)) : Self.size
+        panel = NSPanel(contentRect: NSRect(origin: .zero, size: size),
                         styleMask: [.titled, .closable, .resizable, .utilityWindow], backing: .buffered, defer: false)
         super.init()
         panel.title = title
@@ -41,7 +47,7 @@ final class FloatingCallWindow: NSObject, NSWindowDelegate {
         panel.standardWindowButton(.zoomButton)?.isHidden = true
         panel.addTitlebarAccessoryViewController(accessory())
 
-        let container = NSView(frame: NSRect(origin: .zero, size: Self.size))
+        let container = NSView(frame: NSRect(origin: .zero, size: size))
         webView.removeFromSuperview()
         webView.frame = container.bounds
         webView.autoresizingMask = [.width, .height]
@@ -49,8 +55,10 @@ final class FloatingCallWindow: NSObject, NSWindowDelegate {
         panel.contentView = container
         place()
         panel.orderFrontRegardless()
-        if BrowserData.floatsMobileSite { whenIdle { [weak self] in self?.showMobile(true) } }
+        if !ownPage, BrowserData.floatsMobileSite { whenIdle { [weak self] in self?.showMobile(true) } }
     }
+
+    func bringForward() { panel.orderFrontRegardless() }
 
     /// Ends the window: the page goes back to its tab (on its desktop site again), or the tab is closing.
     func dismiss(backToTab: Bool = false) {
@@ -83,10 +91,13 @@ final class FloatingCallWindow: NSObject, NSWindowDelegate {
 
     /// Bottom-right of the screen under the mouse, clear of the Dock.
     private func place() {
+        guard let area = Self.screen?.visibleFrame else { return panel.center() }
+        panel.setFrameOrigin(NSPoint(x: area.maxX - panel.frame.width - 20, y: area.minY + 20))
+    }
+
+    private static var screen: NSScreen? {
         let mouse = NSEvent.mouseLocation
-        let screen = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main
-        guard let area = screen?.visibleFrame else { return panel.center() }
-        panel.setFrameOrigin(NSPoint(x: area.maxX - Self.size.width - 20, y: area.minY + 20))
+        return NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main
     }
 
     /// The top strip's buttons, at its trailing edge.
@@ -95,7 +106,7 @@ final class FloatingCallWindow: NSObject, NSWindowDelegate {
         expandButton = expand
         let site = button("iphone", "Show the mobile site", #selector(toggleSite))
         siteButton = site
-        let stack = NSStackView(views: [site, expand, button("pip.exit", "Attach back to the tab", #selector(attach))])
+        let stack = NSStackView(views: ownPage ? [site, expand] : [site, expand, button("pip.exit", "Attach back to the tab", #selector(attach))])
         stack.spacing = 8
         stack.edgeInsets = NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 10)
         let controller = NSTitlebarAccessoryViewController()

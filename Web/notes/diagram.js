@@ -25,6 +25,7 @@ function configure(theme) {
     securityLevel: "strict",
     theme: "base",
     fontFamily: '-apple-system, "SF Pro Text", system-ui, sans-serif',
+    themeCSS: glanceMindmapCSS(c),
     themeVariables: {
       darkMode: theme === "dark",
       background: "transparent",

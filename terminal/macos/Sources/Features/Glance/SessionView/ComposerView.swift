@@ -34,8 +34,11 @@ struct ComposerView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            ForEach(Array(model.queued.enumerated()), id: \.offset) { _, message in
-                QueuedRow(message: message)
+            if !model.queued.isEmpty || !model.waiting.isEmpty {
+                QueueTray(model: model, edit: edit)
+            }
+            if showFollowUps {
+                FollowUpsView(questions: model.followUps, answer: answer, dismiss: { model.dismissFollowUps() })
             }
             if let caption {
                 CaptionRow(symbol: "arrow.up.forward.app", text: caption, color: StudioColors.body)
@@ -72,6 +75,7 @@ struct ComposerView: View {
         .onChange(of: trigger) { menuIndex = 0 }
         .onChange(of: model.composerDraft) { takeDraft() }
         .onChange(of: model.composerAddition) { takeAddition() }
+        .onChange(of: model.composerFocus) { focusRequest += 1 }
         .onAppear { takeDraft(); takeAddition() }
     }
 
@@ -93,6 +97,36 @@ struct ComposerView: View {
         focusRequest += 1
     }
 
+    /// The questions Claude's last reply ends with, while it waits on the user and nothing else is going in.
+    private var showFollowUps: Bool {
+        !model.followUps.isEmpty && !working && model.prompt == nil && model.queued.isEmpty && model.waiting.isEmpty
+            && !text.hasPrefix("> ")
+    }
+
+    /// Answer: the question quoted at the top of the box, the cursor under it.
+    private func answer(_ question: String) {
+        let quote = ExplainerBridge.replyText(question: question)
+        text = quote + text
+        caret = (text as NSString).length
+        focusRequest += 1
+    }
+
+    /// ↑ in the empty box takes back the newest waiting message, as in the terminal.
+    private func editLastWaiting() -> Bool {
+        guard let taken = model.takeLastWaiting() else { return false }
+        text = taken
+        caret = (taken as NSString).length
+        return true
+    }
+
+    /// A waiting message goes back in the box, ahead of anything typed since, and leaves the queue.
+    private func edit(_ message: WaitingMessage) {
+        guard let taken = model.takeWaiting(message.id) else { return }
+        text = text.isEmpty ? taken : taken + "\n" + text
+        caret = (taken as NSString).length
+        focusRequest += 1
+    }
+
     // MARK: The box
 
     private var box: some View {
@@ -111,7 +145,7 @@ struct ComposerView: View {
                 placeholder: placeholder, surfaceID: model.surface.uuidString, menuOpen: menu != nil,
                 focusRequest: focusRequest,
                 moveMenu: moveMenu, acceptMenu: { accept(at: menuIndex) }, submit: submit, escape: escape,
-                attach: attach)
+                attach: attach, upWhenEmpty: editLastWaiting)
                 .frame(height: fieldHeight)
             HStack(spacing: 8) {
                 AttachButton(pick: pickImages)
@@ -120,7 +154,7 @@ struct ComposerView: View {
                 Spacer(minLength: 0)
                 if working {
                     Text("Esc to stop").font(.studio(11.5)).foregroundStyle(StudioColors.muted).lineLimit(1).fixedSize()
-                } else if rowWidth >= Self.hintsMinWidth {
+                } else if rowWidth >= Self.hintsMinWidth, !SessionViewModel.hasCalm {
                     HStack(spacing: 6) {
                         Key("/"); Text("commands")
                         Key("@").padding(.leading, 6); Text("files")
@@ -338,27 +372,194 @@ private struct AttachmentChip: View {
     }
 }
 
-private struct QueuedRow: View {
-    let message: String
+/// What's lined up for Claude, above the box: messages Glance holds until Claude's turn ends (edit, send now, remove,
+/// ↑ to take the last one back) and messages already typed into Claude that it takes at its next step.
+private struct QueueTray: View {
+    @ObservedObject var model: SessionViewModel
+    let edit: (WaitingMessage) -> Void
+
+    private var count: Int { model.queued.count + model.waiting.count }
+    private var paused: Bool { model.stoppedByUser && !model.waiting.isEmpty }
 
     var body: some View {
-        HStack(spacing: 8) {
-            Text("Queued").font(.studio(11, .semibold)).foregroundStyle(StudioColors.tealInk)
-                .padding(.horizontal, 7).padding(.vertical, 1)
-                .overlay(Capsule().stroke(StudioColors.tealInk.opacity(0.4), lineWidth: 1))
-            Text(preview).font(.studio(12.5)).foregroundStyle(StudioColors.body).lineLimit(1).truncationMode(.tail)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Image(systemName: paused ? "pause.circle" : "clock").font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(paused ? StudioColors.amber : StudioColors.tealInk)
+                Text("Queued").font(.studio(12, .semibold)).foregroundStyle(StudioColors.ink)
+                Text("\(count)").font(.studioMono(11, .medium)).foregroundStyle(StudioColors.muted)
+                Text(status).font(.studio(12)).foregroundStyle(StudioColors.muted).lineLimit(1).truncationMode(.tail)
+                Spacer(minLength: 8)
+                if paused, let first = model.waiting.first {
+                    TrayButton(title: "Send next", prominent: true) { model.sendWaitingNow(first.id) }
+                }
+                if model.waiting.count > 1 {
+                    TrayButton(title: "Clear") { model.clearWaiting() }
+                }
+            }
+            .padding(.horizontal, 12).frame(minHeight: 34)
+            VStack(spacing: 2) {
+                ForEach(Array(model.queued.enumerated()), id: \.offset) { index, message in
+                    QueueRow(number: index + 1, message: message, note: "With Claude")
+                }
+                ForEach(Array(model.waiting.enumerated()), id: \.element.id) { index, message in
+                    QueueRow(number: model.queued.count + index + 1, message: message.text, actions: QueueRow.Actions(
+                        edit: { edit(message) },
+                        sendNow: { model.sendWaitingNow(message.id) },
+                        remove: { model.takeWaiting(message.id) }))
+                }
+            }
+            .padding(.horizontal, 4).padding(.bottom, 4)
         }
-        .padding(.horizontal, 8).frame(minHeight: 24)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Queued · \(preview)")
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(StudioColors.card.opacity(0.7)))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(StudioColors.line, lineWidth: 1))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Queued messages")
+    }
+
+    private var status: String {
+        if paused { return "· paused because you stopped Claude" }
+        if model.waiting.isEmpty { return "· Claude takes these at its next step" }
+        return model.timeline.live.working ? "· the next goes in when Claude finishes · ↑ edits the last" : "· sending…"
+    }
+}
+
+private struct QueueRow: View {
+    /// A message Glance still holds can be edited, sent at once or removed; one already typed into Claude can't.
+    struct Actions {
+        let edit: () -> Void
+        let sendNow: () -> Void
+        let remove: () -> Void
+    }
+
+    let number: Int
+    let message: String
+    var note: String?
+    var actions: Actions?
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text("\(number)").font(.studioMono(11, .medium)).foregroundStyle(StudioColors.muted)
+                .frame(minWidth: 14, alignment: .trailing)
+            Text(preview).font(.studio(13)).foregroundStyle(StudioColors.body)
+                .lineLimit(3).truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .help(message)
+            if let note {
+                Text(note).font(.studio(11, .medium)).foregroundStyle(StudioColors.tealInk)
+                    .padding(.horizontal, 7).padding(.vertical, 1)
+                    .overlay(Capsule().stroke(StudioColors.tealInk.opacity(0.4), lineWidth: 1))
+                    .fixedSize()
+            }
+            if let actions {
+                HStack(spacing: 0) {
+                    action("pencil", "Edit", actions.edit)
+                    action("arrow.up", "Send now", actions.sendNow)
+                    action("xmark", "Remove", actions.remove)
+                }
+                .opacity(hovering ? 1 : 0.55)
+                .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
+            }
+        }
+        .padding(.horizontal, 8).padding(.vertical, 6)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(hovering && actions != nil ? StudioColors.hover : .clear))
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .onTapGesture(count: 2) { actions?.edit() }
+        .accessibilityElement(children: actions == nil ? .combine : .contain)
+        .accessibilityLabel("Queued \(number): \(preview)")
+    }
+
+    private func action(_ symbol: String, _ label: String, _ run: @escaping () -> Void) -> some View {
+        Button(action: run) {
+            Image(systemName: symbol).font(.system(size: 11, weight: .semibold)).foregroundStyle(StudioColors.body)
+                .frame(width: 26, height: 26).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(label)
+        .accessibilityLabel(label)
     }
 
     private var preview: String {
         // A recap's context ahead of the message isn't what was sent to read: the words typed are.
         let typed = RecapText.typedText(message)
-        if typed.isEmpty { return "Recap as context" }
-        let flat = typed.split(whereSeparator: \.isNewline).joined(separator: " ")
-        return flat.count > 40 ? String(flat.prefix(40)) + "…" : flat
+        return typed.isEmpty ? "Recap as context" : typed
+    }
+}
+
+private struct TrayButton: View {
+    let title: String
+    var prominent = false
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Text(title).font(.studio(12, .medium))
+                .foregroundStyle(prominent ? StudioColors.coralInk : hovering ? StudioColors.ink : StudioColors.muted)
+                .padding(.horizontal, 8).frame(height: 24)
+                .background(RoundedRectangle(cornerRadius: 6).fill(hovering ? StudioColors.hover : .clear))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+    }
+}
+
+/// The questions Claude's reply ends with: one click quotes one in the box, ready for the answer.
+private struct FollowUpsView: View {
+    let questions: [String]
+    let answer: (String) -> Void
+    let dismiss: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: "questionmark.bubble").font(.system(size: 12, weight: .medium)).foregroundStyle(StudioColors.coralInk)
+                Text(questions.count == 1 ? "Claude asked" : "Claude asked \(questions.count) things")
+                    .font(.studio(12, .semibold)).foregroundStyle(StudioColors.ink)
+                Spacer(minLength: 8)
+                Button(action: dismiss) {
+                    Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)).foregroundStyle(StudioColors.muted)
+                        .frame(width: 24, height: 24).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Dismiss")
+                .accessibilityLabel("Dismiss Claude's questions")
+            }
+            .padding(.leading, 4)
+            ForEach(questions, id: \.self) { question in
+                FollowUpChip(question: question) { answer(question) }
+            }
+        }
+        .accessibilityElement(children: .contain)
+    }
+}
+
+private struct FollowUpChip: View {
+    let question: String
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(question).font(.studio(13)).foregroundStyle(StudioColors.ink)
+                    .lineLimit(2).multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text("Answer").font(.studio(12, .medium)).foregroundStyle(StudioColors.coralInk).fixedSize()
+            }
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(hovering ? StudioColors.hover : StudioColors.card.opacity(0.7)))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(hovering ? StudioColors.coral.opacity(0.6) : StudioColors.line, lineWidth: 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help("Quote this question in the box and answer it")
+        .accessibilityLabel("Answer: \(question)")
     }
 }
 

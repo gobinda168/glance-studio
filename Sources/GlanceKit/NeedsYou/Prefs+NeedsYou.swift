@@ -5,7 +5,7 @@ import GlanceCore
 /// Settings → Orb channel → "When Claude needs you" (spec 2026-10-11-needs-input-orb-design.md §5).
 extension Prefs {
   public static var needsYouOpen: NeedsYouOpen {
-    get { defaults.string(forKey: "needsYouOpen").flatMap(NeedsYouOpen.init(rawValue:)) ?? .glow }
+    get { defaults.string(forKey: "needsYouOpen").flatMap(NeedsYouOpen.init(rawValue:)) ?? .card }
     set { defaults.set(newValue.rawValue, forKey: "needsYouOpen") }
   }
 

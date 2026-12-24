@@ -84,7 +84,8 @@ struct AddressBar<Target: AddressTarget>: View {
     @State private var popup = SuggestionPopup()
     @State private var frame: CGRect = .zero
 
-    private var resting: String { state.url.map(BrowserURL.displayHost) ?? "" }
+    private var resting: String { Self.resting(state.url) }
+    private static func resting(_ url: URL?) -> String { url.map(BrowserURL.displayHost) ?? "" }
 
     var body: some View {
         HStack(spacing: 6) {
@@ -116,7 +117,8 @@ struct AddressBar<Target: AddressTarget>: View {
         })
         .animation(.easeOut(duration: 0.16), value: editing)
         .onAppear { text = resting }
-        .onChange(of: state.url) { _ in if !editing { text = resting } }
+        // The new address as given: this closure is the previous tab's, and so is its `state`.
+        .onChange(of: state.url) { url in if !editing { text = Self.resting(url) } }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Address")
     }

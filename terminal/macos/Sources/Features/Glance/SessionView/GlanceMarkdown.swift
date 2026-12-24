@@ -17,13 +17,19 @@ struct GlanceMarkdown: View {
     /// Claude's replies in the session view: a lead paragraph, a heading rhythm and one reading measure. PR pages keep
     /// the plain style.
     var reading = false
+    /// A finished reply on the calm page: a short first paragraph stands out.
+    var headline = false
+    /// The calm page shows them as rows of their own.
+    var hidesSuggestions = false
+    /// Sends one of the reply's options as the user's answer; nil where they can't be clicked.
+    var choose: ((String) -> Void)?
     let open: (URL) -> Void
 
-    /// About 66 characters of DM Sans at the reading size.
-    private static let measure: CGFloat = 640
+    /// About 80 characters of DM Sans at the reading size.
+    static let measure: CGFloat = 760
 
     var body: some View {
-        let blocks = Blocks.split(PullRequestLinks.autolink(MarkdownComments.strip(markdown)))
+        let blocks = Blocks.split(PullRequestLinks.autolink(MarkdownComments.strip(markdown))).filter { !(hidesSuggestions && $0.lang == "suggest") }
         VStack(alignment: .leading, spacing: reading ? 0 : 10) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
                 if reading {
@@ -43,10 +49,18 @@ struct GlanceMarkdown: View {
     /// A block in the reading style: more space above a heading than below it, the first paragraph as a lead when the
     /// reply goes on after it, and text held to the measure (code and tables keep the column).
     @ViewBuilder private func readingBlock(_ block: Block, index: Int, blocks: [Block]) -> some View {
-        let top: CGFloat = index == 0 ? 0 : block.kind == .heading ? 26 : blocks[index - 1].kind == .heading ? 8
+        let drawn = block.kind == .code && ["flow", "options", "suggest"].contains(block.lang)
+        let top: CGFloat = index == 0 ? 0 : drawn ? 24 : headline && index == 1 && block.kind != .heading && CalmTurns.hasHeadline(blocks) ? 8 : block.kind == .heading ? 26 : blocks[index - 1].kind == .heading ? 8
             : index == 1 && Self.isLead(blocks[0], in: blocks) ? 16 : 12
         Group {
-            if index == 0, Self.isLead(block, in: blocks) {
+            if index == 0, headline, CalmTurns.hasHeadline(blocks) {
+                Text(inline(block.markdown, size: 22, boldRuns: false))
+                    .font(.studio(22, .semibold))
+                    .foregroundStyle(StudioColors.ink)
+                    .lineSpacing(4)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+            } else if index == 0, Self.isLead(block, in: blocks) {
                 Text(inline(block.markdown, size: size + 1.5))
                     .font(.studio(size + 1.5, .medium))
                     .foregroundStyle(StudioColors.ink)
@@ -120,7 +134,24 @@ struct GlanceMarkdown: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         case .code:
-            CodeBlockView(code: block.markdown, lang: block.lang)
+            if block.lang == "flow", let flow = ReplyFlow(block.markdown) {
+                ReplyFlowView(flow: flow)
+            } else if block.lang == "options", let options = ReplyOptions(block.markdown) {
+                ReplyOptionsView(options: options, choose: choose)
+            } else if block.lang == "suggest" {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(Array(TaskSuggestion.lines(block.markdown).enumerated()), id: \.offset) { _, line in
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            StudioIcon(.idea, size: 13).foregroundStyle(StudioColors.coralInk)
+                            (Text(line.title).font(.studio(size - 1.5, .medium)).foregroundColor(StudioColors.ink)
+                                + Text(line.why.isEmpty ? "" : "  " + line.why).font(.studio(size - 1.5)).foregroundColor(StudioColors.muted))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+            } else {
+                CodeBlockView(code: block.markdown, lang: block.lang)
+            }
         case .mermaid, .table:
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(block.markdown)

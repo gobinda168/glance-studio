@@ -14,6 +14,8 @@ final class PillModel {
   var mode = Mode.listening
   var text = ""
   var notice: String?
+  /// Its window is up. A hidden window's timeline keeps drawing, so the wave stops with it.
+  var shown = false
 }
 
 /// The floating dictation readout. Never takes focus or clicks.
@@ -44,6 +46,7 @@ final class DictationPill {
   func show(_ mode: PillModel.Mode, near window: NSRect?) {
     hideWork?.cancel()
     model.mode = mode
+    model.shown = true
     if mode == .listening {
       model.text = ""
       model.notice = nil
@@ -77,7 +80,11 @@ final class DictationPill {
           context.duration = 0.2
           panel.animator().alphaValue = 0
         }, completionHandler: {
-          MainActor.assumeIsolated { if panel.alphaValue == 0 { panel.orderOut(nil) } }
+          MainActor.assumeIsolated {
+            guard panel.alphaValue == 0 else { return }
+            panel.orderOut(nil)
+            self?.model.shown = false
+          }
         })
       }
     }
@@ -142,7 +149,7 @@ private struct PillView: View {
         .font(.system(size: 15, weight: .semibold))
         .foregroundStyle(error ? Palette.pink : Palette.cyan)
     } else {
-      TimelineView(.animation(minimumInterval: 1.0 / 30)) { timeline in
+      TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !model.shown)) { timeline in
         let t = timeline.date.timeIntervalSinceReferenceDate
         let energy = model.mode == .finishing ? 0.12 : min(1, Double(level.value) * 8)
         HStack(spacing: 3) {

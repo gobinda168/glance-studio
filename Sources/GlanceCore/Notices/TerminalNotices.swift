@@ -14,9 +14,10 @@ public enum TerminalNotices {
                   target: .terminal(surface: surface, cwd: cwd))
   }
 
-  public static func finished(cwd: String, at date: Date) -> Notice {
-    Notice(id: "claude-done:\(cwd):\(date.timeIntervalSince1970)", source: .claude, kind: .claudeFinished,
+  /// `surface`: the split that session runs in, nil when it isn't known (then the folder is all there is to go by).
+  public static func finished(surface: String?, cwd: String, at date: Date) -> Notice {
+    Notice(id: "claude-done:\(surface ?? cwd):\(date.timeIntervalSince1970)", source: .claude, kind: .claudeFinished,
            title: (cwd as NSString).lastPathComponent, place: "Claude Code", preview: "Claude finished its turn.",
-           date: date, threadKey: "claude:\(cwd)", target: .terminal(surface: nil, cwd: cwd))
+           date: date, threadKey: "claude:\(surface ?? cwd)", target: .terminal(surface: surface, cwd: cwd))
   }
 }

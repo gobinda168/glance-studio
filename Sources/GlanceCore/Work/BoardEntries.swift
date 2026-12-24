@@ -40,9 +40,10 @@ public enum BoardEntries {
 
   /// Every session on the board, one per id. The ledger says what exists and whether it's alive; links say which Studio
   /// split it's in, and add sessions the ledger can't know (a folder outside git). `waiting`: splits with a prompt.
-  /// `linkOnly`: whether each of those is really still running; a session with no facts yet is taken as live.
+  /// `linkOnly`: whether each of those is really still running; a session with no facts yet is taken as live. `keeping`:
+  /// sessions a task has, never dropped however old.
   public static func merge(trees: [RepoTree], links: [SessionLink], waiting: Set<UUID>,
-                           linkOnly: [String: LinkOnlyFacts] = [:]) -> [BoardEntry] {
+                           linkOnly: [String: LinkOnlyFacts] = [:], keeping: Set<String> = []) -> [BoardEntry] {
     let bySession = Dictionary(grouping: links, by: \.sessionID)
     func surface(_ id: String) -> SessionLink? {
       let all = (bySession[id] ?? []).sorted { $0.surface.uuidString < $1.surface.uuidString }
@@ -88,6 +89,7 @@ public enum BoardEntries {
     let ended = entries.values.filter { !$0.live }
       .sorted { ($0.ended ?? .distantPast, $1.id) > ($1.ended ?? .distantPast, $0.id) }
     return entries.values.filter(\.live).sorted { $0.id < $1.id } + ended.prefix(doneKept)
+      + ended.dropFirst(doneKept).filter { keeping.contains($0.id) }
   }
 
   /// The splits a reply or an answer for `session` may go to, best first: one with a prompt waiting, then `preferred` (the

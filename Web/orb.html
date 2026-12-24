@@ -33,6 +33,8 @@
     .orb[data-mode=done] .glow { animation: breathe 1.5s ease-in-out 2; }
     .orb[data-mode=error] { --glow: #d9402faa; }
     .orb[data-mode=error] .glow { animation: fastb .5s ease-in-out 3; }
+    /* At rest (orb.js): every one of these keeps a web view busy, seen or not. */
+    .orb.rest * { animation: none !important; }
     @media (prefers-reduced-motion: reduce) {
       .orb[data-mode] .glow, .orb[data-mode] .ripple, .orb[data-mode] .core { animation: none; }
     }

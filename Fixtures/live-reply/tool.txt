@@ -1,0 +1,22 @@
+u ▐▛███▛█  Claude Code v2.1.292
+▝▜██████▀  Haiku 4.5 · Claude Pro
+ ▝▝   ▝▝   ~/Code/glance-worktrees/hyperviz-polish
+
+
+❯ Explain how a river delta forms. Use a short heading, three bullet points, a tiny python code
+  block, and two long paragraphs of about 80 words each.
+
+⏺ Bash(ls -la Sources)
+  ⎿  Running…
+
+✻ Moonwalking… (4s)
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · esc to interrupt · ← 2 agents
+
+
+
+
+

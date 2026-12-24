@@ -34,9 +34,6 @@ build() {
   helper
   fetch_models
   { [ -f "$root/Web/editor/vendor/monaco.js" ] && [ -f "$root/Web/editor/vendor/prettier.js" ]; } || "$root/scripts/build-editor-assets.sh"
-  echo "Packaging the Glance extension…"
-  (cd "$root/vscode" && { [ -d node_modules ] || npm ci --silent; } && npm run package --silent) >>"$log" 2>&1 \
-    || { tail -20 "$log" >&2; exit 1; }
   echo "Building libghostty (zig)…"
   (cd "$root/terminal" && "$zig" build -Demit-macos-app=false -Doptimize=ReleaseFast) >"$log" 2>&1 \
     || { tail -20 "$log" >&2; exit 1; }

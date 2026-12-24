@@ -8,7 +8,7 @@ import WebKit
 enum BrowserData {
     static let dataStoreID = UUID(uuidString: "B4D5E0C2-7E1A-4C55-9A0B-2F6C8E9D1B07")!
     static let dataStore = WKWebsiteDataStore(forIdentifier: dataStoreID)
-    private static let defaults = UserDefaults(suiteName: "dev.glance.Glance") ?? .standard
+    static let defaults = UserDefaults(suiteName: "dev.glance.Glance") ?? .standard
 
     /// ~/Library/Application Support/Glance Studio/Browser.
     static let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -80,6 +80,7 @@ enum BrowserData {
         configuration.websiteDataStore = dataStore
         configuration.applicationNameForUserAgent = StudioWebView.safariApplicationName
         configuration.preferences.isElementFullscreenEnabled = true
+        if #available(macOS 15.4, *) { configuration.webExtensionController = BrowserExtensions.shared.controller }
         return configuration
     }
 
@@ -106,6 +107,7 @@ enum BrowserData {
     /// Every site's cookies and storage in the Browser, Slack's and Atlassian's stores too; open pages reload, Slack
     /// workspaces and Atlassian sign-ins are checked again.
     static func clearSiteData() {
+        SignInImport.last = nil
         let stores = [dataStore, WKWebsiteDataStore(forIdentifier: SlackSessions.dataStoreID),
                       AtlassianSessions.shared.dataStore]
         let group = DispatchGroup()

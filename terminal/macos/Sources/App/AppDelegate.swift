@@ -714,9 +714,9 @@ class AppDelegate: NSObject,
             return nil
         }
 
-        // GLANCE: the quick-reply and quick-note panels handle their own keys (⌘1–3, ⌘↩, ⌘W…); the menu and Ghostty's bindings mustn't
+        // GLANCE: the quick-reply, quick-note and Needs you panels handle their own keys (⌘1–3, ⌘↩, ⌘W…); the menu and Ghostty's bindings mustn't
         // take them while Studio isn't the active app.
-        if QuickReplyPanel.owns(event.window) || QuickNotePanel.owns(event.window) { return event }
+        if QuickReplyPanel.owns(event.window) || QuickNotePanel.owns(event.window) || NeedsYouPanel.owns(event.window) { return event }
 
         // If we have a main window then we don't process any of the keys
         // because we let it capture and propagate.

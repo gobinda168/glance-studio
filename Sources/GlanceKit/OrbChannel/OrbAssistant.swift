@@ -32,6 +32,10 @@ public final class OrbAssistant: ObservableObject {
   private var process: Process?
   private var input: FileHandle?
   private var errorTail = ""
+  /// Whether the running `claude` was told that it's the pet.
+  private var isPet = false
+  /// The pet's character was changed since the running `claude` started.
+  private var stale = false
   /// Ends the `claude` once the conversation has gone idle (the next question starts a new one anyway).
   private var idleTimer: DispatchWorkItem?
 
@@ -46,15 +50,20 @@ public final class OrbAssistant: ObservableObject {
 
   private init() {}
 
-  public func send(_ text: String) {
+  /// Whether it was taken: not while it's on the last question.
+  @discardableResult
+  public func send(_ text: String) -> Bool {
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty else { return }
+    guard !trimmed.isEmpty else { return false }
     guard !working else {
-      if Prefs.orbChannelSessionsSpeak, SpeechQueue.quietReason() == nil {
-        SpeechQueue.shared.say("I'm still on your last question.", interrupt: false) { _ in }
+      if OrbChannelHub.shared.petTalk == nil, Prefs.orbChannelSessionsSpeak, SpeechQueue.quietReason() == nil {
+        SpeechQueue.shared.say(PetTalk.busy, interrupt: false) { _ in }
       }
-      return
+      return false
     }
+    if stale { newConversation() }
+    // The pet was shown or hidden since: the same conversation, told who it is now.
+    if process != nil, isPet != (OrbChannelHub.shared.petTalk != nil) { end() }
     // The conversation went idle while its `claude` lived on (a Mac asleep past the timer): start a new one.
     if process != nil, let last = Prefs.orbAssistantLastUse,
        Date().timeIntervalSince(last) >= AssistantSession.idleLimit { end() }
@@ -64,7 +73,11 @@ public final class OrbAssistant: ObservableObject {
     if exchanges.count > 6 { exchanges.removeFirst(exchanges.count - 6) }
     working = true
     problem = nil
-    if process != nil { return write(trimmed) }
+    OrbChannelHub.shared.petTalk?.asked()
+    if process != nil {
+      write(trimmed)
+      return true
+    }
     ClaudeLocator.locate { [weak self] found in
       guard let self, self.working else { return }
       guard let found else { return self.fail("Claude Code isn't installed or isn't on PATH.") }
@@ -76,6 +89,13 @@ public final class OrbAssistant: ObservableObject {
         self.fail("Couldn't start Claude Code: \(error.localizedDescription)")
       }
     }
+    return true
+  }
+
+  /// The user changed who the pet is, or what it knows: the next question starts a new conversation.
+  public func characterChanged() {
+    stale = true
+    Prefs.orbAssistantSession = nil
   }
 
   public func newConversation() {
@@ -100,7 +120,9 @@ public final class OrbAssistant: ObservableObject {
     errorTail = ""
     let fm = FileManager.default
     try fm.createDirectory(at: Self.folder, withIntermediateDirectories: true)
-    try Data(AssistantPrompt.claudeMD.utf8).write(to: Self.folder.appendingPathComponent("CLAUDE.md"), options: .atomic)
+    isPet = OrbChannelHub.shared.petTalk != nil
+    stale = false
+    try Data(AssistantPrompt.claudeMD(isPet ? Prefs.petCharacter : nil).utf8).write(to: Self.folder.appendingPathComponent("CLAUDE.md"), options: .atomic)
     let config = Self.folder.appendingPathComponent("mcp.json")
     try Data(AssistantPrompt.mcpConfig(glancePath: glancePath).text.utf8).write(to: config, options: .atomic)
     let saved = Prefs.orbAssistantSession
@@ -179,19 +201,21 @@ public final class OrbAssistant: ObservableObject {
     guard working else { return }
     let reply = AssistantReply.split(text)
     let asked = exchanges.last?.asked ?? ""
+    let spoken = PetScript.words(reply.spoken)
     if var last = exchanges.popLast() {
-      last.spoken = reply.spoken
+      last.spoken = spoken
       last.detail = reply.detail
       exchanges.append(last)
     }
     working = false
     Prefs.orbAssistantLastUse = Date()
     scheduleIdleEnd()
-    let markdown = [reply.spoken, reply.detail].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n\n")
+    if let pet = OrbChannelHub.shared.petTalk { return pet.answered(reply.spoken, detail: reply.detail) }
+    let markdown = [spoken, reply.detail].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n\n")
     guard !markdown.isEmpty else { return }
     OrbChannelHub.shared.showAssistantReply(asked: asked, markdown: markdown)
-    if !reply.spoken.isEmpty, Prefs.orbChannelSessionsSpeak, SpeechQueue.quietReason() == nil {
-      SpeechQueue.shared.say(reply.spoken, interrupt: false) { _ in }
+    if !spoken.isEmpty, Prefs.orbChannelSessionsSpeak, SpeechQueue.quietReason() == nil {
+      SpeechQueue.shared.say(spoken, interrupt: false) { _ in }
     }
   }
 
@@ -220,6 +244,7 @@ public final class OrbAssistant: ObservableObject {
     guard working else { return }
     working = false
     problem = message
+    OrbChannelHub.shared.petTalk?.gaveUp()
     scheduleIdleEnd()
     var notice = ChannelNotices.message(id: "orb-assistant-" + UUID().uuidString, label: "Glance", surface: nil,
                                         cwd: nil, title: "Glance assistant stopped — \(message)", body: nil,
@@ -253,6 +278,7 @@ public final class OrbAssistant: ObservableObject {
       if process.isRunning { process.terminate() }
     }
     process = nil
+    if working { OrbChannelHub.shared.petTalk?.gaveUp() }
     working = false
   }
 }
@@ -347,6 +373,17 @@ public enum OrbAssistantTools {
       }
       return startSession?(path, prompt) == true
         ? (["started": true], false) : (.string("Couldn't start Claude in \(folder)."), true)
+    case .remember(let fact):
+      guard hub.petTalk != nil else { return ("The pet is hidden, so nothing is remembered.", true) }
+      guard let facts = PetMemory.adding(fact, to: Prefs.petMemory) else { return ("That is too long, or empty.", true) }
+      Prefs.petMemory = facts
+      return (["remembered": true], false)
+    case .forget(let fact):
+      guard let facts = PetMemory.removing(fact, from: Prefs.petMemory) else {
+        return (["error": "No single fact like that.", "facts": .array(Prefs.petMemory.map(JSONValue.string))], true)
+      }
+      Prefs.petMemory = facts
+      return (["forgotten": true], false)
     default:
       return ("Not an assistant tool.", true)
     }

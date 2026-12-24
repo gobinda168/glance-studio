@@ -45,11 +45,12 @@ enum NewWorktreeFlow {
 
     /// Makes the worktree for `task` in `root` (`git worktree add` checks the branch out: off the main thread), then
     /// hands its folder to `open`. A failure of either is reported; `open` returns false when it couldn't.
-    static func create(in root: String, task: String, open: @escaping (String) -> Bool) {
+    static func create(in root: String, task: String, ended: @escaping @MainActor () -> Void = {}, open: @escaping (String) -> Bool) {
         Task { @MainActor in
             let made = await Task.detached(priority: .userInitiated) {
                 WorktreeActions.create(repoRoot: root, task: task, from: nil)
             }.value
+            ended()
             switch made {
             case .success(let made):
                 let opened = open(made.path)

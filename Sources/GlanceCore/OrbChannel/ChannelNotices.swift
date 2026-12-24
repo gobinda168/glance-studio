@@ -2,6 +2,9 @@ import Foundation
 
 /// The orb channel's Notifications items (spec "Cards and the queue"): plain nudges, and answered asks and nudges.
 public enum ChannelNotices {
+  /// A `meta` key: its Open shows Glance's card (a `tell` made while Studio was behind).
+  public static let openCardMeta = "glanceCard"
+
   public static func message(id: String, label: String, surface: String?, cwd: String?, title: String, body: String?,
                              date: Date) -> Notice {
     Notice(id: id, source: .claude, kind: .claudeMessage, title: title, place: label, preview: body ?? "",

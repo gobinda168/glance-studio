@@ -30,11 +30,8 @@ private func argument(_ script: String, _ name: String) throws -> Any {
   #expect((none["result"] as? [String: Any])?["text"] is NSNull)
 }
 
-@Test func claudesFilesGoToBothEditors() throws {
+@Test func claudesFilesGoToTheEditor() throws {
   #expect(try argument(EditorReply.claudeFiles(["a.swift", "d/b.md"]), "claudeFiles") as? [String] == ["a.swift", "d/b.md"])
-  let line = EditorBridgeCommand.claudeFiles(["a b.swift"]).line
-  let json = try #require(try JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
-  #expect(json["type"] as? String == "claudeFiles" && json["paths"] as? [String] == ["a b.swift"])
 }
 
 @Test func thePageAsksForTheBranch() throws {

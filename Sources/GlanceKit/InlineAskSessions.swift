@@ -3,7 +3,7 @@ import Darwin
 import Foundation
 import GlanceCore
 
-/// The inline boxes of one editor (a Razor Code tab, or a GS Code tab's extension host): one `claude -p` process
+/// The inline boxes of one editor (a Razor Code tab): one `claude -p` process
 /// per box, in the project folder, taking the box's first question and its follow-ups on stdin. Boxes run side by side;
 /// starting one again (same id) replaces its process. Events go to `send` on the main thread; none come after a stop.
 /// The owner calls `stopAll()` when its editor goes away; quitting the app stops every process anyway, and a process
@@ -11,14 +11,14 @@ import GlanceCore
 @MainActor
 public final class InlineAskSessions {
   private let folder: String
-  private let rules: String
+  private let arguments: [String]
   private let send: (InlineAsk.Event, InlineAsk.Request) -> Void
   private var runs: [String: Run] = [:]
 
-  public init(folder: String, rules: String = InlineAsk.rules,
+  public init(folder: String, rules: String = InlineAsk.rules, arguments: [String]? = nil,
               send: @escaping (InlineAsk.Event, InlineAsk.Request) -> Void) {
     self.folder = folder
-    self.rules = rules
+    self.arguments = arguments ?? InlineAsk.arguments(rules: rules)
     self.send = send
   }
 
@@ -26,7 +26,7 @@ public final class InlineAskSessions {
   public func start(_ request: InlineAsk.Request, message: ((String) -> String)? = nil) {
     runs.removeValue(forKey: request.id)?.stop()
     let first = message ?? { InlineAsk.firstMessage(request.asking($0)) }
-    let run = Run(request: request, folder: folder, rules: rules, firstMessage: first) { [weak self] event in
+    let run = Run(request: request, folder: folder, arguments: arguments, firstMessage: first) { [weak self] event in
       self?.send(event, request)
     }
     runs[request.id] = run
@@ -77,7 +77,7 @@ private final class Run {
 
   private let request: InlineAsk.Request
   private let folder: String
-  private let rules: String
+  private let arguments: [String]
   private let firstMessage: (String) -> String
   private let emit: (InlineAsk.Event) -> Void
   private var parser: InlineAsk.Parser
@@ -89,11 +89,11 @@ private final class Run {
   private var errorTail = ""
   private var idleTimer: DispatchWorkItem?
 
-  init(request: InlineAsk.Request, folder: String, rules: String, firstMessage: @escaping (String) -> String,
+  init(request: InlineAsk.Request, folder: String, arguments: [String], firstMessage: @escaping (String) -> String,
        emit: @escaping (InlineAsk.Event) -> Void) {
     self.request = request
     self.folder = folder
-    self.rules = rules
+    self.arguments = arguments
     self.firstMessage = firstMessage
     self.emit = emit
     parser = InlineAsk.Parser(folder: folder)
@@ -143,7 +143,7 @@ private final class Run {
     errorTail = ""
     let process = Process()
     process.executableURL = URL(fileURLWithPath: found.executable)
-    process.arguments = HumanizeStyle.apply(Prefs.responseStyle, body: Resources.humanizeBody, to: InlineAsk.arguments(rules: rules))
+    process.arguments = HumanizeStyle.apply(Prefs.responseStyle, body: Resources.humanizeBody, to: arguments)
     process.currentDirectoryURL = URL(fileURLWithPath: folder)
     var environment = ProcessInfo.processInfo.environment
     if let path = found.path { environment["PATH"] = path }
@@ -275,7 +275,7 @@ enum ClaudeLocator {
   static func loginPath() -> String? {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/bin/zsh")
-    process.arguments = ["-lic", "printf '\(EditorServer.pathMarker)%s\(EditorServer.pathMarker)' \"$PATH\""]
+    process.arguments = ["-lic", "printf '\(LoginPath.marker)%s\(LoginPath.marker)' \"$PATH\""]
     let pipe = Pipe()
     process.standardOutput = pipe
     process.standardError = FileHandle.nullDevice
@@ -286,6 +286,6 @@ enum ClaudeLocator {
     let data = pipe.fileHandleForReading.readDataToEndOfFile()
     process.waitUntilExit()
     timeout.cancel()
-    return EditorServer.pathFromShellOutput(String(decoding: data, as: UTF8.self))
+    return LoginPath.parse(String(decoding: data, as: UTF8.self))
   }
 }

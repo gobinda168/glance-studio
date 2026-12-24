@@ -3,7 +3,7 @@ import GlanceCore
 import SwiftUI
 
 /// The quick-reply panel (spec 2026-10-09-notifications-design.md, "Quick-reply panel"): a floating glass card at the
-/// top centre of the mouse's screen, under the nudge stack (or the meeting nudge), that takes the keyboard without
+/// place of the notification card, that takes the keyboard without
 /// activating Studio, so the app the user was in stays in front. It shows the thread, the AI chips (⌘1 Summarise,
 /// ⌘2 Analyse, ⌘3 Draft reply) and a composer whose Send (⌘↩) replies. Esc stops a running chip, else closes; ⌘O opens
 /// the notice where it lives. Clicking elsewhere leaves it up (the user may be copying something).
@@ -18,8 +18,6 @@ public final class QuickReplyPanel {
   static let maxHeight: CGFloat = 560
   /// Room round the card for its shadow.
   static let margin: CGFloat = 28
-  /// Under the nudge stack's or the meeting nudge's card.
-  static let gap: CGFloat = 12
 
   private let presenter = QuickReplyPresenter()
   private var panel: QuickReplyWindow?
@@ -31,6 +29,12 @@ public final class QuickReplyPanel {
   private var closing = false
 
   private init() {}
+
+  /// It has the notification card's place.
+  var isShowing: Bool { panel?.isVisible == true && !closing }
+
+  /// It stays beside the pet.
+  public func petMoved() { if let panel, isShowing { place(panel) } }
 
   /// Whether `window` is the panel: Studio's app-wide key monitor lets the panel's keys through untouched.
   nonisolated public static func owns(_ window: NSWindow?) -> Bool { window is QuickReplyWindow }
@@ -73,6 +77,7 @@ public final class QuickReplyPanel {
       place(panel)
     }
     panel.makeKeyAndOrderFront(nil)
+    NoticeCards.shared.refresh()
     if !wasShowing {
       // The card unfolds on the next frame, once the window is up to draw it.
       DispatchQueue.main.async { [weak self] in
@@ -101,6 +106,7 @@ public final class QuickReplyPanel {
         self.model = nil
         self.screen = nil
         self.top = nil
+        NoticeCards.shared.refresh()
       }
     }
   }
@@ -188,25 +194,18 @@ public final class QuickReplyPanel {
     if let panel, panel.isVisible { place(panel) }
   }
 
-  /// Top centre of the mouse's screen just under the menu bar, or 12 pt under the nudge stack's (or else the meeting
-  /// nudge's) card. The top is chosen once per showing; the card then grows and shrinks downwards.
+  /// Where the notification card was: beside the pet, else top centre of the mouse's screen under the menu bar. That top is
+  /// chosen once per showing; the panel then grows and shrinks downwards.
   private func place(_ panel: NSWindow) {
     let screen = self.screen ?? Self.mouseScreen
     let frame = screen?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
     let visible = screen?.visibleFrame ?? frame
     let height = min(max(cardHeight, 1), Self.maxHeight)
     var card = NudgePlacement.frame(card: CGSize(width: Self.width, height: height), screen: frame, visible: visible)
-    if top == nil {
-      var anchor: CGFloat?
-      if let stack = NudgeStack.shared.frame {
-        anchor = stack.minY + NudgeStack.margin
-        card.origin.x = (stack.midX - Self.width / 2).rounded()
-      } else if let pill = MeetingNudger.shared.pillFrame {
-        anchor = pill.minY + NudgeStageView.margin
-        card.origin.x = (pill.midX - Self.width / 2).rounded()
-      }
-      top = anchor.map { $0 - Self.gap } ?? card.maxY
+    if let beside = NoticeCards.shared.beside(card.size) {
+      return panel.setFrame(beside.insetBy(dx: -Self.margin, dy: -Self.margin), display: true)
     }
+    if top == nil { top = card.maxY }
     let cardTop = top ?? card.maxY
     card.origin.y = max((cardTop - height).rounded(), visible.minY + 8)
     panel.setFrame(card.insetBy(dx: -Self.margin, dy: -Self.margin), display: true)
@@ -555,7 +554,7 @@ private struct MessageRow: View {
     guard let ts else { return nil }
     let date = ISO8601DateFormatter().date(from: ts)
       ?? Double(ts).map { Date(timeIntervalSince1970: $0) }
-    return date.map { NoticeCard.age($0, now: Date()) }
+    return date.map { CardMotion.age($0, now: Date()) }
   }
 }
 
@@ -681,7 +680,7 @@ private struct AnswerView: View {
     case .summarise: "Summary"
     case .analyse: "Analysis"
     case .draft: "Draft"
-    case .refine, nil: "Claude"
+    case .refine, .explain, nil: "Claude"
     }
   }
 

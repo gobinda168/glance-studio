@@ -52,16 +52,26 @@ enum SessionInput {
 
     /// A new tab beside `window` in `folder`, running `claude` and showing its Glance view. False when it couldn't open.
     static func newSessionTab(folder: String, beside window: NSWindow?) -> Bool {
+        sessionTab(folder: folder, line: bareCommand, beside: window) != nil
+    }
+
+    /// The same with the text in `file` as Claude's first message. The split it runs in; nil when it couldn't open.
+    static func startSession(folder: String, messageFile file: String, beside window: NSWindow?) -> UUID? {
+        let line = TaskStart.command(file: file, channel: OrbChannelStudio.launchesWithChannel)
+        return sessionTab(folder: folder, line: line, beside: window)?.surfaceTree.first { _ in true }?.id
+    }
+
+    private static func sessionTab(folder: String, line: String, beside window: NSWindow?) -> TerminalController? {
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: folder, isDirectory: &isDirectory), isDirectory.boolValue,
-              let ghostty = (NSApp.delegate as? AppDelegate)?.ghostty else { return false }
+              let ghostty = (NSApp.delegate as? AppDelegate)?.ghostty else { return nil }
         var config = Ghostty.SurfaceConfiguration()
         config.workingDirectory = folder
-        config.initialInput = bareCommand + "\n"
-        guard let controller = TerminalController.newTab(ghostty, from: window, withBaseConfig: config) else { return false }
+        config.initialInput = line + "\n"
+        guard let controller = TerminalController.newTab(ghostty, from: window, withBaseConfig: config) else { return nil }
         controller.glanceSessionModel().claudeLaunched()
         GlanceMode.set(true, in: controller)
-        return true
+        return controller
     }
 
     /// A new tab in `folder` resuming `session`, showing its Glance view. False when it couldn't open.

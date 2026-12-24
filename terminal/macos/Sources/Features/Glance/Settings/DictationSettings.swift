@@ -18,9 +18,13 @@ struct DictationSettings: View {
             }
         }
         SettingsGroup(title: "Permissions") {
-            permission(id: "dictation.microphone", name: "Microphone", granted: model.micStatus == .authorized,
-                       detail: Self.micDetail(model.micStatus),
-                       url: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")
+            if model.micStatus == .authorized {
+                microphone
+            } else {
+                permission(id: "dictation.microphone", name: "Microphone", granted: false,
+                           detail: Self.micDetail(model.micStatus),
+                           url: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")
+            }
             permission(id: "dictation.accessibility", name: "Accessibility", granted: model.accessibilityGranted,
                        detail: model.accessibilityGranted ? "Allowed" : "Needed to see fn and type text",
                        url: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
@@ -44,6 +48,19 @@ struct DictationSettings: View {
                     SettingsNavigation.shared.show(.voice, focus: "voice.elevenLabsKey")
                 }
             }
+        }
+    }
+
+    private var microphone: some View {
+        let chosen = model.microphone.map { id in model.microphones.first { $0.id == id }?.name ?? "Not connected" }
+        return SettingsRow(id: "dictation.microphone", name: "Microphone",
+                           detail: "Allowed. The pet and voice answers use it too. "
+                               + (model.microphoneInUse.map { "Listening with \($0.name)." } ?? "No microphone is connected."),
+                           light: true) {
+            SettingsMenu(label: "Microphone", title: chosen ?? "Automatic",
+                         options: [SegmentItem(value: "", title: "Automatic", count: nil)]
+                             + model.microphones.map { SegmentItem(value: $0.id, title: $0.name, count: nil) },
+                         selection: model.microphone ?? "") { model.setMicrophone($0.isEmpty ? nil : $0) }
         }
     }
 

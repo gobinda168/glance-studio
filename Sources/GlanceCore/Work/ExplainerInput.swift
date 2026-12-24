@@ -54,6 +54,7 @@ public enum ExplainerInput {
         line = "Ran \(one.prefix(maxCommandCharacters))\(code)"
       case .task(let summary): line = "Subagent: \(summary)"
       case .web(let text): line = "Looked up \(text)"
+      case .browser(let did, let detail): line = "In the browser: \(did) \(detail)"
       case .other(let detail): line = "\(name) \(detail.prefix(maxCommandCharacters))"
       }
       if denied { return line + " (denied)" }

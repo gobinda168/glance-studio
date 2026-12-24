@@ -15,7 +15,7 @@ extension Prefs {
     set { defaults.set(newValue, forKey: "meetingOfferRecording") }
   }
 
-  /// A pill offers Record when a call app starts using the mic (Zoom, Teams, Slack, a browser…).
+  /// A card offers Record when a call app starts using the mic (Zoom, Teams, Slack, a browser…).
   public static var meetingOfferCalls: Bool {
     get { defaults.object(forKey: "meetingOfferCalls") as? Bool ?? true }
     set { defaults.set(newValue, forKey: "meetingOfferCalls") }

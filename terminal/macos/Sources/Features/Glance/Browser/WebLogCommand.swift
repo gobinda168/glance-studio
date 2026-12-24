@@ -33,7 +33,7 @@ enum WebLogCommand {
     static func openWatch(tabKey: String, near window: NSWindow?) {
         let folder = HomeTabs.terminal(near: window)?.glanceDirectory ?? NSHomeDirectory()
         let quoted = tabKey.replacingOccurrences(of: "'", with: "'\\''")
-        EditorBridgeActions.openTerminalTab(cwd: folder, near: window,
+        TabSidebarModel.openTerminalTab(cwd: folder, near: window,
                                             input: "clear; \(name) watch --tab '\(quoted)'\n")
     }
 }

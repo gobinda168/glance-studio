@@ -57,7 +57,7 @@ public struct BrowserColumnTabs<ID: Hashable>: Equatable {
   }
 }
 
-/// What a terminal tab's column keeps across relaunches (TerminalRestorableState): open or not, width, each tab's
+/// What a terminal's browser keeps across relaunches (TerminalRestorableState): open or not, width, each tab's
 /// address (nil for a New Tab) and the selected tab.
 public struct BrowserColumnSaved: Codable, Equatable, Sendable {
   public static let maxTabs = 20
@@ -77,6 +77,15 @@ public struct BrowserColumnSaved: Codable, Equatable, Sendable {
     guard open || kept.contains(where: { $0 != nil }) else { return nil }
     let list = kept.isEmpty ? [nil] : Array(kept)
     return BrowserColumnSaved(open: open, width: width, urls: list, selected: min(max(selected, 0), list.count - 1))
+  }
+
+  /// The browsers to bring back in a window's `terminals`, by terminal id. `shared` is the one a window had before each
+  /// terminal had its own: it goes to the focused terminal, else the first.
+  public static func byTerminal(_ browsers: [String: BrowserColumnSaved]?, shared: BrowserColumnSaved?, focused: String?,
+                                terminals: [String]) -> [String: BrowserColumnSaved] {
+    if let browsers { return browsers }
+    guard let shared, let heir = terminals.first(where: { $0 == focused }) ?? terminals.first else { return [:] }
+    return [heir: shared]
   }
 
   /// Each tab's address as restored: a value that isn't an http(s) URL becomes a New Tab.

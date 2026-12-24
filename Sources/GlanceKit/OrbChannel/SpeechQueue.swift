@@ -16,6 +16,10 @@ final class SpeechQueue {
   private struct Item {
     let text: String
     let done: (Bool) -> Void
+    /// Whose words, for `stop(owner:)`.
+    var owner: String?
+    /// The pet's own: Glance Voice whatever voice reads replies, on this Mac and free, and how high.
+    var pet: (voice: String, pitch: Double)?
     /// When this item first met other speech; it gives up `patience` after.
     var waitingSince: Date?
   }
@@ -42,7 +46,7 @@ final class SpeechQueue {
     return nil
   }
 
-  func say(_ text: String, interrupt: Bool, done: @escaping (Bool) -> Void) {
+  func say(_ text: String, interrupt: Bool, owner: String? = nil, pet: (voice: String, pitch: Double)? = nil, done: @escaping (Bool) -> Void) {
     if interrupt {
       dropWaiting()
       if current != nil {
@@ -50,9 +54,23 @@ final class SpeechQueue {
         finished(spoken: false)
       }
     }
-    items.append(Item(text: text, done: done))
+    items.append(Item(text: text, done: done, owner: owner, pet: pet))
     advance()
   }
+
+  /// Only this owner's words, said or waiting.
+  func stop(owner: String) {
+    let dropped = items.filter { $0.owner == owner }
+    items.removeAll { $0.owner == owner }
+    if current?.owner == owner {
+      narrator.stop()
+      finished(spoken: false)
+    }
+    dropped.forEach { $0.done(false) }
+  }
+
+  /// The mouth for what is being said.
+  var mouth: CGSize? { narrator.mouth }
 
   func stopAll() {
     dropWaiting()
@@ -97,8 +115,16 @@ final class SpeechQueue {
     removeHead()
     current = next
     setSpeaking(true)
-    _ = narrator.useChosenVoice(cache: cache)
-    narrator.rate = Float(Prefs.panel.speed)
+    if let pet = next.pet {
+      narrator.cloud = nil
+      narrator.kokoro = KokoroVoice.shared
+      narrator.kokoroVoice = pet.voice
+    } else {
+      _ = narrator.useChosenVoice(cache: cache)
+    }
+    // A small voice is a little quicker too, as a recording played faster is.
+    narrator.pitch = next.pet?.pitch ?? 1
+    narrator.rate = Float(Prefs.panel.speed * (next.pet?.pitch ?? 1))
     narrator.speak([Segment(block: 0, text: next.text)])
     // If playback never reports its end, don't hold the queue forever.
     let limit = max(Self.patience, 2 * Double(next.text.count) / Self.charactersPerSecond)

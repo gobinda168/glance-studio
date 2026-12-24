@@ -190,7 +190,7 @@ private struct EnvironmentBody: View {
     private func openInRazor(_ folder: String) {
         // openFromPane skips directories; a folder opens as an editor tab rooted at its project.
         let window = model.controller?.window ?? NSApp.keyWindow
-        EditorTabs.open(EditorTabs.preferredKind, root: ProjectRoot.find(from: folder), from: window)
+        EditorTabs.open(root: ProjectRoot.find(from: folder), from: window)
     }
 }
 

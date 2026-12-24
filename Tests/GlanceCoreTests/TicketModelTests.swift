@@ -132,9 +132,9 @@ private func suggestion(_ ticketID: String = "t", target: Ticket.StatusCategory?
   #expect(suggestion(target: nil).id == "t>choose")
 }
 
-@Test func ticketsSitUnderPullRequestsOnTheStrip() {
+@Test func ticketsSitUnderToDosOnTheStrip() {
   let strip = SidebarMode.stripModes(enabled: [.tickets])
-  #expect(strip.firstIndex(of: .tickets) == strip.firstIndex(of: .pullRequests).map { $0 + 1 })
+  #expect(strip.firstIndex(of: .tickets) == strip.firstIndex(of: .captures).map { $0 + 1 })
   #expect(!SidebarMode.stripModes(enabled: []).contains(.tickets))
   #expect(!SettingsSection.tickets.isShown(enabled: []))
   #expect(Feature.tickets.isGA)

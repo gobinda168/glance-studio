@@ -73,10 +73,20 @@ struct TerminalSplitTreeView: View {
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
+        // GLANCE: where the tab bar is, so the Hyperviz view over the panes leaves it showing.
+        .preference(key: PaneTabBarInset.self, value: layout.tabs == nil ? EdgeInsets()
+                    : tabsOnRight ? EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: PaneTabBar.sideWidth)
+                    : EdgeInsets(top: PaneTabBar.height, leading: 0, bottom: 0, trailing: 0))
         .onAppear { panes.sync(tree) }
         .onChange(of: tree.structuralIdentity) { _ in panes.sync(tree) }
         .onDisappear { panes.stop() }
     }
+}
+
+/// GLANCE: the room the tabs view's bar takes along the panes' top or right side (none outside the tabs view).
+struct PaneTabBarInset: PreferenceKey {
+    static let defaultValue = EdgeInsets()
+    static func reduce(value: inout EdgeInsets, nextValue: () -> EdgeInsets) { value = nextValue() }
 }
 
 private struct TerminalSplitSubtreeView: View {

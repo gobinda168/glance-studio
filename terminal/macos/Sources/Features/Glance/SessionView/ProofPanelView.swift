@@ -161,7 +161,7 @@ struct ProofPanelView: View {
     private func link(_ address: String) -> some View {
         Button {
             guard let url = URL(string: address) else { return }
-            SessionTimelineView.openLink(url, window: model.controller?.window, directory: model.cwd)
+            SessionTimelineView.openLink(url, window: model.controller?.window, directory: model.cwd, terminal: model.surface)
         } label: {
             Text(address).font(.studioMono(11.5)).foregroundStyle(StudioColors.coralInk)
                 .lineLimit(1).truncationMode(.middle).frame(minHeight: 28)

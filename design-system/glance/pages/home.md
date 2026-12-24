@@ -76,7 +76,7 @@ The content caps at 1240pt; padding is 3.2% of the width, 16 to 44pt.
 - **Kinds** show in the glyph, not in colour: `>_` for a terminal, the symbol otherwise, neutral (brighter when lit).
   Home in the sidebar is a row like any tab, with a house.
 - **Buttons** light with neutral glass under the pointer; a toggle that is on (the sidebar, Home) glows coral.
-- **Plan usage** in the top bar is a plain 3pt teal bar per window, like the Glance pane's strip.
+- **Plan usage** in the top bar is plain numbers: the 5-hour window, and the week once it's at 70%.
 - **Claude's state** in a tab row uses Home's colours: a teal light that pulses while thinking, a green check when
   finished. The bell is an amber light. Badges are flat lights, with no halo.
 - **Gone:** the cyan to violet aurora, the sidebar's coloured atmosphere, the lit aurora tiles, and glows on badges.

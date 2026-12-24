@@ -45,6 +45,20 @@ private let done = #"{"type":"assistant","uuid":"a4","message":{"id":"m4","role"
   #expect(timeline([prompt, bashCall, bashFail]).live.tool == nil)
 }
 
+/// The board reads only the end of a transcript, so a long turn's prompt can be missing from it.
+@Test func midTurnTailIsWorkingWithoutItsPrompt() {
+  let advisor = #"{"type":"assistant","uuid":"a8","message":{"id":"m8","role":"assistant","content":[{"type":"server_tool_use","id":"s1","name":"advisor","input":{}}],"stop_reason":"tool_use"}}"#
+  #expect(timeline([bashFail, advisor]).live.working)
+  #expect(timeline([bashCall, bashFail]).live.working)
+  #expect(timeline([bashCall, bashFail, done]).live.working == false)
+  let subagent = bashCall.replacingOccurrences(of: #""uuid":"a2""#, with: #""uuid":"a2","isSidechain":true"#)
+  #expect(timeline([prompt, done, subagent]).live.working == false, "a subagent's call is not this session's turn")
+}
+
+@Test func claudeAnsweringANotificationIsWorking() {
+  #expect(timeline([prompt, done, notification, bashCall]).live.working)
+}
+
 @Test func editShowsDiff() {
   let t = timeline([prompt, editCall])
   guard case .tool(_, .edit(let path, let diff), _, _) = t.rows.last?.kind else { Issue.record("no edit row"); return }
@@ -222,4 +236,43 @@ private let notification = #"{"type":"user","uuid":"n1","timestamp":"2026-11-01T
   #expect(timeline([input, silent]).rows.map(\.kind) == [.command(name: "! git status", output: nil)])
   // Neither reads as Claude working: Claude didn't run it.
   #expect(timeline([input, output]).live.working == false)
+}
+
+// A message typed while Claude works reaches Claude mid-turn as a `queued_command` attachment, not a user entry.
+private func queued(_ prompt: String, origin: String? = "human", mode: String = "prompt", sidechain: Bool = false) -> String {
+  let originJSON = origin.map { #","origin":{"kind":"\#($0)"}"# } ?? ""
+  return #"{"type":"attachment","uuid":"q\#(prompt.count)","isSidechain":\#(sidechain),"attachment":{"type":"queued_command","prompt":"\#(prompt)","commandMode":"\#(mode)"\#(originJSON)}}"#
+}
+
+@Test func aMessageQueuedMidTurnIsAUserRow() {
+  let t = timeline([prompt, readCall, queued("i mean master"), readResult, done])
+  #expect(t.rows.map(\.kind) == [
+    .user(text: "fix the login bug", images: []),
+    .prose(markdown: "Looking."),
+    .tool(name: "Read", kind: .read(path: "src/a.ts"), result: ToolResult(output: "line one", isError: false, exitCode: nil, images: []), denied: false),
+    .user(text: "i mean master", images: []),
+    .prose(markdown: "Fixed."),
+  ])
+  // It takes the queued chip off: the composer matches it like any prompt.
+  #expect(t.rows[3].kind.takes(queued: "i mean master"))
+}
+
+@Test func aQueuedMessageWithoutAnOriginIsStillTheUsers() {
+  #expect(timeline([queued("and the tests", origin: nil)]).rows.map(\.kind) == [.user(text: "and the tests", images: [])])
+}
+
+@Test func queuedMessagesTheUserDidntTypeAreNotRows() {
+  let notice = queued("<task-notification><status>completed</status></task-notification>", origin: "task-notification", mode: "task-notification")
+  let peer = queued("from another session", origin: "peer")
+  let subagent = queued("for the subagent", sidechain: true)
+  #expect(timeline([prompt, notice, peer, subagent]).rows.map(\.kind) == [.user(text: "fix the login bug", images: [])])
+}
+
+@Test func aQueuedMessageWithBlocksKeepsItsTextAndImages() {
+  let blocks = #"{"type":"attachment","uuid":"qb","attachment":{"type":"queued_command","commandMode":"prompt","origin":{"kind":"human"},"prompt":[{"type":"text","text":"look at this"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBO"}}]}}"#
+  let rows = timeline([blocks]).rows
+  #expect(rows.count == 1)
+  guard case .user(let text, let images) = rows.first?.kind else { Issue.record("not a user row"); return }
+  #expect(text == "look at this")
+  #expect(images.count == 1)
 }

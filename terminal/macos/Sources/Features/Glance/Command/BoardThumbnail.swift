@@ -8,6 +8,7 @@ import SwiftUI
 struct BoardThumbnail: View {
     let session: String
     let capture: ProofCapture
+    var size = CGSize(width: 72, height: 45)
     @State private var image: CGImage?
 
     var body: some View {
@@ -15,20 +16,20 @@ struct BoardThumbnail: View {
             if let image { Image(decorative: image, scale: 2).resizable().scaledToFill() }
             else { StudioColors.chip }
         }
-        .frame(width: 72, height: 45)
+        .frame(width: size.width, height: size.height)
         .clipShape(RoundedRectangle(cornerRadius: 5))
         .overlay(RoundedRectangle(cornerRadius: 5).stroke(StudioColors.line3, lineWidth: 1))
-        .task(id: session + capture.id) { image = await Self.load(session: session, capture: capture) }
+        .task(id: session + capture.id) { image = await Self.load(session: session, capture: capture, pixels: Int(size.width * 2)) }
         .accessibilityHidden(true)
     }
 
-    private static func load(session: String, capture: ProofCapture) async -> CGImage? {
+    private static func load(session: String, capture: ProofCapture, pixels: Int) async -> CGImage? {
         let url = WorkStore().mediaFolder(session: session).appendingPathComponent(capture.file)
         switch capture.kind {
         case .clip, .explainer:
-            return await VideoThumbnail.image(of: url, maxSide: 144)
+            return await VideoThumbnail.image(of: url, maxSide: pixels)
         case .screenshot, .file:
-            return await PictureThumbnail.image(of: url, maxPixel: 144)
+            return await PictureThumbnail.image(of: url, maxPixel: pixels)
         }
     }
 }

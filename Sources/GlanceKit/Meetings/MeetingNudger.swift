@@ -1,10 +1,9 @@
 import AppKit
 import GlanceCore
-import SwiftUI
 
-/// Meeting nudges (spec 2026-10-08-meeting-nudges-design.md, "MeetingNudger"): watches the calendar, shows the
-/// meeting's nudge at the top centre of the screen when it starts, puts the orbs in their `meeting` mode while one is
-/// under way, and says it (or chimes) once per meeting. Studio starts it at launch; it runs while nudges are on and
+/// Meeting nudges (spec 2026-10-08-meeting-nudges-design.md, "MeetingNudger"): watches the calendar, puts up a meeting's
+/// card (`NoticeCards`) when it starts, and says it (or chimes) once per meeting. Studio starts it at launch; it runs
+/// while nudges are on and
 /// calendar access is allowed.
 @MainActor
 public final class MeetingNudger {
@@ -17,18 +16,18 @@ public final class MeetingNudger {
   private var events: [MeetingEvent] = []
   /// `glance debug nudge-meeting`'s made-up meeting; never saved.
   private var testEvents: [MeetingEvent] = []
-  private var panel: NudgePanel?
-  private var shown: String?
-  private var sounded: Set<String> = []
+  /// The meetings with a card.
+  private var shown: Set<String> = []
   /// Each meeting's Decline progress (and a link that wouldn't open), kept across refreshes.
-  private var phases: [String: Nudge.Phase] = [:]
+  private enum Phase: Equatable { case working(String), failed(String, retry: String) }
+  private var phases: [String: Phase] = [:]
   private var timer: Timer?
   private var started = false
 
   private init() {}
 
-  /// The meeting nudge's window frame while it shows, else nil: the notification cards (`NudgeStack`) go under it.
-  public var pillFrame: NSRect? { panel?.frame }
+  /// A meeting has a card, or one put away.
+  var isNudging: Bool { !shown.isEmpty }
 
   /// Studio turns this on with its Notifications feature: each meeting's nudge then also posts a notice to
   /// `NotificationHub` (once per meeting). Off, nothing reaches the inbox.
@@ -51,7 +50,7 @@ public final class MeetingNudger {
   }
 
   /// The calendar meeting under way now (not all-day, not declined), soonest-started first: the title for a call's
-  /// Record pill.
+  /// Record card.
   public var meetingNow: MeetingEvent? {
     let now = Date()
     return events.filter { $0.start <= now && now < $0.end && !$0.isAllDay && !$0.declined }
@@ -77,7 +76,6 @@ public final class MeetingNudger {
                                                         queue: .main) { [weak self] _ in
       MainActor.assumeIsolated { self?.showTest(after: 5) }
     }
-    OrbAttention.onOrbClick = { [weak self] in self?.orbClicked() ?? false }
     askOnce()
     refresh()
   }
@@ -114,13 +112,15 @@ public final class MeetingNudger {
   private func evaluate(now: Date) {
     let settings = self.settings
     let pending = MeetingAgenda.pending(all, now: now, settings: settings, state: state)
-    OrbAttention.setMeeting(!pending.isEmpty)
-    let due = MeetingAgenda.due(all, now: now, settings: settings, state: state)
-    if let due { show(due) } else { hideCard() }
+    for id in shown.subtracting(pending.map(\.id)) {
+      shown.remove(id)
+      NoticeCards.shared.drop(Self.card(id))
+    }
+    pending.forEach(show)
     var wake = min(MeetingAgenda.nextWake(all, now: now, settings: settings, state: state) ?? .distantFuture,
                    now.addingTimeInterval(15 * 60))
     // A card's meeting may have moved or been declined.
-    if due != nil { wake = min(wake, now.addingTimeInterval(15)) }
+    if !pending.isEmpty { wake = min(wake, now.addingTimeInterval(15)) }
     schedule(at: wake)
   }
 
@@ -131,27 +131,22 @@ public final class MeetingNudger {
     }
   }
 
+  private static func card(_ id: String) -> String { "meeting:" + id }
+
   private func show(_ event: MeetingEvent) {
-    guard !Prefs.holdsPopups else { return }
     if isRecording?(event.id) == true {
       markDone(event)
-      hideCard()
-      return
+      shown.remove(event.id)
+      return NoticeCards.shared.drop(Self.card(event.id))
     }
-    let panel = self.panel ?? NudgePanel()
-    self.panel = panel
-    panel.onAction = { [weak self] action, id in self?.act(action, id: id) }
-    let arriving = shown != event.id || !panel.isVisible
-    shown = event.id
-    panel.show(nudge(for: event), arriving: arriving)
-    if arriving, !sounded.contains(event.id) {
-      sounded.insert(event.id)
-      announce(event)
-      postNotice(event)
-    }
+    let isNew = shown.insert(event.id).inserted
+    NoticeCards.shared.show(Self.card(event.id), face(for: event), fresh: isNew) { [weak self] act, _ in self?.act(act, id: event.id) }
+    guard isNew, !Prefs.holdsPopups else { return }
+    announce(event)
+    postNotice(event)
   }
 
-  /// The meeting in the Notifications inbox (it never nudges: the meeting nudge owns it). The test meeting stays out.
+  /// The meeting in the Notifications inbox (it never nudges: the meeting has its own card). The test meeting stays out.
   private func postNotice(_ event: MeetingEvent) {
     guard postsNotices, !isTest(event) else { return }
     let time = event.start.formatted(.dateTime.hour().minute())
@@ -172,70 +167,58 @@ public final class MeetingNudger {
     }
   }
 
-  /// The nudge's soft arrival sound, shared with the notification cards.
+  /// A card's soft arrival sound.
   static func chime() {
     guard let sound = NSSound(named: "Glass") else { return }
     sound.volume = 0.4
     sound.play()
   }
 
-  private func hideCard() {
-    shown = nil
-    panel?.hide()
-  }
+  private enum Choice: String { case joinAndRecord = "Join & Record", join = "Join", record = "Record", decline = "Decline" }
 
-  private func nudge(for event: MeetingEvent) -> Nudge {
-    let dot = calendar.color(of: event.calendarID).flatMap { NSColor(cgColor: $0) }.map { Color(nsColor: $0) }
-    return Nudge(id: event.id, dot: dot ?? GlanceColor.coral, start: event.start,
-                 timeRange: (event.start..<max(event.end, event.start)).formatted(.interval.hour().minute()),
-                 title: event.title, meta: "\(event.link?.provider.name ?? "No video link") · \(event.calendarTitle)",
-                 actions: actions(for: event), phase: phases[event.id] ?? .ready)
-  }
-
-  private func actions(for event: MeetingEvent) -> [Nudge.Action] {
+  private func choices(for event: MeetingEvent) -> [Choice] {
     let records = offersRecording && Prefs.meetingOfferRecording
-    if event.link == nil { return [.decline] + (records ? [.record] : []) }
-    return [.decline, .join] + (records ? [.joinAndRecord] : [])
+    return (records ? [event.link == nil ? .record : .joinAndRecord] : []) + (event.link == nil ? [] : [.join]) + [.decline]
   }
 
-  private func act(_ action: Nudge.Action, id: String) {
-    guard let event = all.first(where: { $0.id == id }) else {
-      hideCard()
+  private func face(for event: MeetingEvent) -> CardFace {
+    var face = CardFace(mark: .icon(.clock), who: event.calendarTitle, status: .starts(event.start))
+    (face.level, face.glows, face.isLater) = (.now, true, true)
+    face.session = (event.start..<max(event.end, event.start)).formatted(.interval.hour().minute())
+    (face.title, face.body) = (event.title, event.link?.provider.name ?? "No video link")
+    face.answers = choices(for: event).map { CardFace.Answer($0.rawValue) }
+    face.hasMain = face.answers.count > 1
+    switch phases[event.id] {
+    case .working(let text): (face.work, face.answers[face.answers.count - 1].isOff) = (text, true)
+    case .failed(let why, let retry): (face.problem, face.answers[face.answers.count - 1].title) = (why, retry)
+    case nil: break
+    }
+    return face
+  }
+
+  private func act(_ act: CardAct, id: String) {
+    guard let event = all.first(where: { $0.id == id }) else { return NoticeCards.shared.drop(Self.card(id)) }
+    guard case .answer(let index) = act, choices(for: event).indices.contains(index) else {
+      if act == .close { NoticeCards.shared.putAway(Self.card(id)) }
       return
     }
-    switch action {
-    case .join:
-      guard let link = event.link else { return }
-      // The test meeting's link goes nowhere.
-      if isTest(event) || open(link, title: event.title) {
-        markDone(event)
-      } else {
-        phases[id] = .failed("Couldn't open the link", retry: "Decline")
-      }
-    case .decline:
-      if case .working? = phases[id] { return }
-      if isTest(event) || !GoogleClient.isSetUp {
-        markDone(event)
-      } else {
-        decline(event)
-        return
-      }
-    case .close:
-      state.closed.insert(id)
-    case .review:
-      // Journal's nudge only; a meeting never shows Review.
-      break
-    case .joinAndRecord:
+    let choice = choices(for: event)[index]
+    switch choice {
+    case .join, .joinAndRecord:
       guard let link = event.link else { return }
       // The test meeting's link goes nowhere, but it records: it's how the button is tried.
       if isTest(event) || open(link, title: event.title) {
-        onRecord?(event.title, event.id)
+        if choice == .joinAndRecord { onRecord?(event.title, event.id) }
         markDone(event)
       } else {
         phases[id] = .failed("Couldn't open the link", retry: "Decline")
       }
     case .record:
       onRecord?(event.title, event.id)
+      markDone(event)
+    case .decline:
+      if case .working? = phases[id] { return }
+      guard isTest(event) || !GoogleClient.isSetUp else { return decline(event) }
       markDone(event)
     }
     evaluate(now: Date())
@@ -275,12 +258,10 @@ public final class MeetingNudger {
     }
   }
 
-  /// Records a meeting's Decline progress and redraws its nudge if it's the one showing.
-  private func setPhase(_ phase: Nudge.Phase, for id: String) {
+  /// Records a meeting's Decline progress and redraws its card.
+  private func setPhase(_ phase: Phase, for id: String) {
     phases[id] = phase
-    if shown == id, let event = all.first(where: { $0.id == id }) {
-      panel?.show(nudge(for: event), arriving: false)
-    }
+    if shown.contains(id), let event = all.first(where: { $0.id == id }) { show(event) }
   }
 
   /// Join: a Studio Browser tab when it's on and Studio offers it, else the call's app or the browser.
@@ -307,16 +288,6 @@ public final class MeetingNudger {
   }
 
   private func isTest(_ event: MeetingEvent) -> Bool { testEvents.contains { $0.id == event.id } }
-
-  /// A click on an orb while a meeting is under way and its card was closed: the card comes back.
-  private func orbClicked() -> Bool {
-    let now = Date()
-    guard let first = MeetingAgenda.pending(all, now: now, settings: settings, state: state).first,
-          !(shown == first.id && panel?.isVisible == true) else { return false }
-    state.closed.remove(first.id)
-    evaluate(now: now)
-    return true
-  }
 
   /// A made-up meeting starting after `delay`, with a Meet link, never saved: Settings → Meetings' "Show a test nudge"
   /// (at once) and `glance debug nudge-meeting` (in 5 s, time to switch apps). Shows with nudges off or no calendar

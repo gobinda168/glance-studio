@@ -194,7 +194,7 @@ struct BoardCardView: View, Equatable {
 // MARK: Acting
 
 /// A 26 pt icon button at the card's top right (the replica's `.cx-act`).
-private struct BoardCardAction: View {
+struct BoardCardAction: View {
     let icon: StudioIcons.Name
     let title: String
     let revealed: Bool
@@ -223,7 +223,7 @@ private struct BoardCardAction: View {
 /// What a waiting session asks, what that approves, and its answers as buttons (the replica's `.cx-prompt`). It looks the
 /// prompt up itself whenever prompts change, so the card around it need not redraw. A prompt the card can't show in full
 /// or tie to this session (`BoardPromptGuard.offersAnswers`) opens the session instead; nothing here types except a click.
-private struct BoardPromptBlock: View {
+struct BoardPromptBlock: View {
     let card: BoardCard
     let window: NSWindow?
     @State private var refresh = 0
@@ -323,7 +323,7 @@ private struct BoardPromptBlock: View {
 /// What Yes approves: the dialog's own lines, never the book's idea of them, so a click can only approve what's drawn. It
 /// scrolls once it's taller than a card should be. Then its foot fades and a line says so, so the end of a command isn't
 /// missed: the scroller alone can stay hidden until scrolling.
-private struct BoardPromptDetail: View {
+struct BoardPromptDetail: View {
     let prompt: PendingPrompt
     @State private var height: CGFloat = 0
 
@@ -398,25 +398,27 @@ private struct BoardPromptButton: View {
 
 /// The reply box (the replica's `.cx-reply`). A failed send keeps the text and says so; Return sends, Esc closes. A reply
 /// whose Return was held back may already be on the tab's line, so it can't be sent again until the tab has been opened.
-private struct BoardReplyBox: View {
+struct BoardReplyBox: View {
     let card: BoardCard
     let window: NSWindow?
+    let placeholder: String
     @State private var text: String
     @State private var failed = false
     /// Between the paste and its Return: a second send waits.
     @State private var sending = false
     @FocusState private var focused: Bool
 
-    init(card: BoardCard, window: NSWindow?) {
+    init(card: BoardCard, window: NSWindow?, placeholder: String = "Reply to this session…") {
         self.card = card
         self.window = window
+        self.placeholder = placeholder
         _text = State(initialValue: BoardActions.drafts[card.id] ?? "")
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
-                TextField("Reply to this session…", text: $text)
+                TextField(placeholder, text: $text)
                     .textFieldStyle(.plain)
                     .font(.studio(13))
                     .foregroundStyle(StudioColors.ink)
@@ -489,8 +491,36 @@ private struct BoardReplyBox: View {
 
 // MARK: Parts
 
+/// Where a session runs, on every session of the tasks board: Glance, the Claude app, or another terminal.
+struct BoardSourceTag: View {
+    let place: BoardCard.Place
+
+    var body: some View {
+        if let (name, tint, help) = source {
+            Text(name)
+                .font(.studio(11, .semibold))
+                .foregroundStyle(tint)
+                .padding(.horizontal, 6).padding(.vertical, 1)
+                .background(Capsule().fill(tint.opacity(0.1)))
+                .overlay(Capsule().strokeBorder(tint.opacity(0.4), lineWidth: 1))
+                .fixedSize()
+                .help(help)
+                .accessibilityLabel(help)
+        }
+    }
+
+    private var source: (String, Color, String)? {
+        switch place {
+        case .studio: ("Glance", StudioColors.coralInk, "Runs in Glance")
+        case .claudeApp: ("Claude app", StudioColors.syntaxFunction, "Runs in the Claude app; it opens there")
+        case .external(let name): (name, StudioColors.muted, "Runs in \(name), so Glance can read it but not type into it")
+        case .nowhere: nil
+        }
+    }
+}
+
 /// "Warp": where a session runs that Studio can't type into. Lilac for Warp (the replica), plain for any other place.
-private struct BoardPlaceTag: View {
+struct BoardPlaceTag: View {
     let name: String
 
     var body: some View {
@@ -507,7 +537,7 @@ private struct BoardPlaceTag: View {
 }
 
 /// What the session is doing now, in a glyph and words (the replica's `.cx-live`).
-private struct BoardLiveLine: View {
+struct BoardLiveLine: View {
     let state: BoardState
 
     var body: some View {
@@ -584,7 +614,7 @@ private struct BoardElapsed: View {
 }
 
 /// "12m" ago in the sidebar's words, kept fresh by the minute without redrawing the card.
-private struct BoardAgo: View {
+struct BoardAgo: View {
     let prefix: String
     let date: Date
 
@@ -604,7 +634,7 @@ private struct BoardAgo: View {
 }
 
 /// The capture's words (two lines) and, after them in the quiet face, where and how long ago.
-private struct BoardCaption: View {
+struct BoardCaption: View {
     let capture: ProofCapture
 
     var body: some View {

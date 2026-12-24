@@ -560,7 +560,7 @@ struct TicketRow: View {
                 StudioButton(title: "Work on this", icon: .terminal, style: .quiet, height: 22) {
                     TicketRouter.workOn(ticket, near: NSApp.keyWindow)
                 }
-                .help("A terminal tab in \(ticket.key)'s project with Claude started on it")
+                .help("Start Claude on \(ticket.key)")
                 .opacity(hovering || selected ? 1 : 0)
                 .allowsHitTesting(hovering || selected)
             }

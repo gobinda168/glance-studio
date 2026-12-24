@@ -13,6 +13,11 @@ public actor MeetingSpeechModels {
   private var asr: AsrManager?
   private var loading: Task<AsrManager, Error>?
 
+  /// The Mac's own language, for a few words said to Glance; English when Parakeet doesn't know it.
+  nonisolated static var spoken: Language {
+    Locale.current.language.languageCode.flatMap { Language(rawValue: $0.identifier) } ?? .english
+  }
+
   /// Where Parakeet Ultra lives once downloaded.
   public nonisolated static var transcriptionFolder: URL { AsrModels.defaultCacheDirectory(for: version) }
   /// Where the diarizer's models live once downloaded.
@@ -66,14 +71,14 @@ public actor MeetingSpeechModels {
   }
 
   /// One chunk's words (16 kHz mono). Loads Parakeet first if needed. A chunk too short for the model is padded with
-  /// quiet.
-  public func transcribe(_ samples: [Float]) async throws -> String {
+  /// quiet. With a `language` the words stay in its alphabet: a short one alone can come out in another ("Dance" as "Данц").
+  public func transcribe(_ samples: [Float], language: Language? = nil) async throws -> String {
     let manager = try await transcriber(progress: nil)
     var audio = samples
     let minimum = ASRConstants.minimumRequiredSamples(forSampleRate: SpeechChunker.sampleRate) + 1600
     if audio.count < minimum { audio += [Float](repeating: 0, count: minimum - audio.count) }
     var state = TdtDecoderState.make(decoderLayers: await manager.decoderLayerCount)
-    let result = try await manager.transcribe(audio, decoderState: &state)
+    let result = try await manager.transcribe(audio, decoderState: &state, language: language)
     return result.text.trimmingCharacters(in: .whitespacesAndNewlines)
   }
 

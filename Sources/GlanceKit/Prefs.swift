@@ -16,12 +16,6 @@ public enum Prefs {
     set { defaults.set(try? JSONEncoder().encode(newValue), forKey: "panel") }
   }
 
-  /// Which editor Glance Studio's editor tabs open: Razor Code (built in, the default) or GS Code.
-  public static var editorKind: EditorKind {
-    get { EditorKind(stored: defaults.string(forKey: "editorKind")) }
-    set { defaults.set(newValue.rawValue, forKey: "editorKind") }
-  }
-
   /// Razor Code formats a file (Format Document) each time it saves it.
   public static var formatOnSave: Bool {
     get { defaults.bool(forKey: "formatOnSave") }
@@ -126,9 +120,12 @@ public enum Prefs {
     set { defaults.set(newValue.rawValue, forKey: "summaryMode") }
   }
 
+  /// Whether this build's Hyperviz draws short replies (`Feature.commandCenter`), set like `summariesOn`.
+  nonisolated(unsafe) public static var shortRepliesOn = false
+
   /// How Claude talks in Studio's terminals and chats (Settings → General → Claude).
   public static var responseStyle: ResponseStyle {
-    get { summariesOn ? ResponseStyle(stored: defaults.string(forKey: "responseStyle")) : .defaultStyle }
+    get { summariesOn ? ResponseStyle.chosen(defaults.string(forKey: "responseStyle"), shortOn: shortRepliesOn) : .defaultStyle }
     set { defaults.set(newValue.rawValue, forKey: "responseStyle") }
   }
 
@@ -198,6 +195,12 @@ public enum Prefs {
   public static var dictationEnabled: Bool {
     get { defaults.object(forKey: "dictationEnabled") as? Bool ?? true }
     set { defaults.set(newValue, forKey: "dictationEnabled") }
+  }
+
+  /// The microphone chosen in Settings (its device UID); nil picks one (`Microphone.pick`).
+  static var microphone: String? {
+    get { defaults.string(forKey: "microphone") }
+    set { defaults.set(newValue, forKey: "microphone") }
   }
 
   /// Ask Scribe not to retain audio. Turned off automatically if the account doesn't allow it.

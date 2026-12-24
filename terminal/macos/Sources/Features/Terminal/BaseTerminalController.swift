@@ -43,7 +43,10 @@ class BaseTerminalController: NSWindowController,
 
     /// The currently focused surface.
     var focusedSurface: Ghostty.SurfaceView? {
-        didSet { syncFocusToSurfaceTree() }
+        didSet {
+            syncFocusToSurfaceTree()
+            syncBrowserColumn() // GLANCE
+        }
     }
 
     /// The tree of splits within this terminal window.
@@ -51,6 +54,9 @@ class BaseTerminalController: NSWindowController,
         didSet {
             Self.updateSurfaceControllers(self, from: oldValue, to: surfaceTree)
             surfaceTreeDidChange(from: oldValue, to: surfaceTree)
+            dropClosedGlanceSessions() // GLANCE
+            for view in oldValue where !surfaceTree.contains(view) { BrowserColumn.left(view) } // GLANCE
+            syncBrowserColumn() // GLANCE
         }
     }
 
@@ -66,44 +72,68 @@ class BaseTerminalController: NSWindowController,
     // GLANCE: the Glance view over the terminal (restored with the tab).
     @Published var glanceMode: Bool = false
 
-    // GLANCE: the Glance view's model lives here, not in the view, so leaving Glance mode loses nothing.
-    private var glanceSession: SessionViewModel?
+    // GLANCE: each split's Glance view model lives here, not in the view, so leaving Glance mode or going to another
+    // pane tab loses nothing. Hyperviz shows the one of the split last focused.
+    private var glanceSessions: [UUID: SessionViewModel] = [:]
+    /// The split whose model Hyperviz shows.
+    private(set) var glanceSurface: UUID?
 
-    /// The tab's Glance view model, made on first use; made again if the split it follows has closed.
-    func glanceSessionModel() -> SessionViewModel {
-        if let model = glanceSession, surfaceTree.contains(where: { $0.id == model.surface }) { return model }
-        glanceSession?.shutdown()
-        let model = SessionViewModel(controller: self)
-        glanceSession = model
-        return model
+    /// The Glance view model Hyperviz shows: `chosen` (the split last focused) while it's in this tab, else the focused
+    /// split, the one shown before or the first. Made on first use.
+    func glanceSessionModel(for chosen: UUID? = nil) -> SessionViewModel {
+        let ids = surfaceTree.map(\.id)
+        let pick = [chosen, focusedSurface?.id, glanceSurface].compactMap { $0 }.first(where: ids.contains) ?? ids.first
+        return glanceSessionModel(following: pick)
     }
 
-    /// The tab's Glance view model, if it was ever made (the board looks for a recap already open).
-    var existingGlanceSession: SessionViewModel? { glanceSession }
+    /// The tab's shown Glance view model, if it was ever made (the board looks for a recap already open).
+    var existingGlanceSession: SessionViewModel? { glanceSurface.flatMap { glanceSessions[$0] } }
 
-    // GLANCE: the browser column on this tab's right (spec 2026-11-24-browser-column-design.md §1), restored with it.
+    /// Whether Hyperviz is showing this split's model now (the others don't read their screens).
+    func showsGlance(of surface: UUID) -> Bool { glanceMode && glanceSurface == surface }
+
+    /// A closed split's model stops following its transcript.
+    private func dropClosedGlanceSessions() {
+        let ids = Set(surfaceTree.map(\.id))
+        for (id, model) in glanceSessions where !ids.contains(id) {
+            model.shutdown()
+            glanceSessions[id] = nil
+        }
+    }
+
+    // GLANCE: the browser column on this tab's right (spec 2026-11-24-browser-column-design.md §1) shows the browser of
+    // the terminal you're in. Whether that one is open: `BrowserColumn.set` changes it, `syncBrowserColumn` follows.
     @Published var browserColumnOpen: Bool = false
+    // GLANCE: it shows its side chat.
+    @Published var sideChatOpen = false
 
-    // GLANCE: the column's tabs live here, not in the view, so closing it or switching to Hyperviz loses nothing.
-    private var browserColumnStore: BrowserColumnModel?
+    // GLANCE: the pane tabs' bar shows, so the globe is there and not in the top bar.
+    @Published var paneTabsShow = false
 
-    // GLANCE: made on first use.
-    var browserColumn: BrowserColumnModel {
-        if let model = browserColumnStore { return model }
-        let model = BrowserColumnModel(controller: self)
-        browserColumnStore = model
-        return model
+    // GLANCE: the browser of the focused terminal, else of the first.
+    var browserColumn: BrowserColumnModel? {
+        (surfaceTree.first { $0 === focusedSurface } ?? surfaceTree.first { _ in true })?.browser
     }
 
-    // GLANCE: the column if it was ever made (saving a tab never makes one).
-    var existingBrowserColumn: BrowserColumnModel? { browserColumnStore }
+    // GLANCE: another terminal is focused, or one left.
+    func syncBrowserColumn() {
+        let open = browserColumn?.isOpen == true
+        if browserColumnOpen != open { browserColumnOpen = open }
+        let side = open && browserColumn?.half == .sideChat
+        if sideChatOpen != side { sideChatOpen = side }
+    }
 
-    /// The Glance view model of one split: the board opens the split a session runs in, focused or not.
-    func glanceSessionModel(following surface: UUID) -> SessionViewModel {
-        if let model = glanceSession, model.surface == surface { return model }
-        glanceSession?.shutdown()
+    /// The Glance view model of one split, which Hyperviz then shows: the board opens the split a session runs in,
+    /// focused or not.
+    func glanceSessionModel(following surface: UUID?) -> SessionViewModel {
+        dropClosedGlanceSessions()
+        if let surface, let model = glanceSessions[surface] {
+            glanceSurface = surface
+            return model
+        }
         let model = SessionViewModel(controller: self, surface: surface)
-        glanceSession = model
+        glanceSessions[model.surface] = model
+        glanceSurface = model.surface
         return model
     }
 
@@ -1257,9 +1287,9 @@ class BaseTerminalController: NSWindowController,
     func windowWillClose(_ notification: Notification) {
         guard let window else { return }
 
-        glanceSession?.shutdown() // GLANCE
-        glanceSession = nil
-        browserColumnStore?.shutdown() // GLANCE: drop the column's pages and timer with the tab
+        glanceSessions.values.forEach { $0.shutdown() } // GLANCE
+        glanceSessions = [:]
+        surfaceTree.forEach { $0.browser.shutdown() } // GLANCE: drop the browsers' pages and timers with the tab
 
         for surfaceView in surfaceTree {
             cancelPendingClipboardConfirmation(for: surfaceView)

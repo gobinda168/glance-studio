@@ -141,6 +141,7 @@ final class SecretApprovalCards: ObservableObject {
     if queue.isEmpty {
       panel?.orderOut(nil)
       screen = nil
+      NoticeCards.shared.refresh()
     }
   }
 
@@ -169,6 +170,7 @@ final class SecretApprovalCards: ObservableObject {
     place(panel)
     panel.orderFrontRegardless()
     frontChanged()
+    NoticeCards.shared.refresh()
   }
 
   /// Top centre, just under the menu bar.

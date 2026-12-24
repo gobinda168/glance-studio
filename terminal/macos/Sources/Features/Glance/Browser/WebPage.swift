@@ -39,6 +39,7 @@ final class WebPage: NSObject, ObservableObject {
         navigation = BrowserNavigation(page: self)
         webView.navigationDelegate = navigation
         webView.uiDelegate = navigation
+        if #available(macOS 15.4, *) { BrowserExtensions.shared.opened(self) }
     }
 
     func load(_ url: URL) {
@@ -95,6 +96,7 @@ final class WebPage: NSObject, ObservableObject {
 
     /// Ends the page: no more connection, timers or sound.
     func close() {
+        if #available(macOS 15.4, *) { BrowserExtensions.shared.closed(self) }
         webView.stopLoading()
         webView.navigationDelegate = nil
         webView.uiDelegate = nil

@@ -16,6 +16,13 @@ import Testing
     }
   }
 
+  @Test func webToolsAreListedOnlyWithTheColumnAndNeverForTheAssistant() {
+    let names = ChannelTools.definitions(assistant: false, web: true).compactMap { $0["name"]?.string }
+    #expect(WebTools.names.count == 12 && WebTools.names.isSubset(of: names))
+    #expect(ChannelTools.definitions(assistant: true, web: true).allSatisfy { !WebTools.names.contains($0["name"]?.string ?? "") })
+    #expect(parse("web_tabs", [:], assistant: true) == .failure(.init("Unknown tool web_tabs.")))
+  }
+
   @Test func nudgeDefaultsAndLimits() {
     #expect(parse("nudge", ["title": "Tests pass"])
       == .success(.nudge(title: "Tests pass", body: nil, actions: [], waitSeconds: 300)))
@@ -74,7 +81,8 @@ import Testing
     let names = ChannelTools.definitions(assistant: true).compactMap { $0["name"]?.string }
     #expect(names == ["nudge", "ask", "check_answer", "speak", "tell", "status", "dismiss", "todos", "add_todo",
                       "complete_todo", "notes", "add_note", "append_to_note", "approve", "notifications",
-                      "calendar", "sessions", "meeting_notes", "tickets", "open", "message_session", "start_session"])
+                      "calendar", "sessions", "meeting_notes", "tickets", "open", "message_session", "start_session",
+                      "remember", "forget"])
     // The secrets tools are for sessions only in S1: neither listed nor callable by the assistant.
     #expect(!names.contains("secrets_list") && !names.contains("http_request"))
     #expect(parse("secrets_list", [:], assistant: true) == .failure(.init("Unknown tool secrets_list.")))
@@ -127,6 +135,13 @@ import Testing
   @Test func theServerTellsSessionsWhereToDosAndNotesGo() {
     #expect(MCP.instructions.contains("add_todo"))
     #expect(MCP.instructions.contains("add_note"))
+  }
+
+  @Test func theServerTellsSessionsWhichBrowserToUse() {
+    #expect(MCP.instructions.contains("web_*"))
+    #expect(MCP.instructions.contains(BrowserMCPSetup.name))
+    // Claude Code cuts a server's instructions at 2048 characters.
+    #expect(MCP.instructions.count <= 2048)
   }
 
   @Test func secretsListTakesNothing() {

@@ -1,22 +1,15 @@
 import AppKit
 import GlanceCore
 
-/// What every orb shares beyond the panel's status (spec 2026-10-08-meeting-nudges-design.md, "Orb meeting mode"): a
-/// meeting is due so the orbs show `meeting`; where the visible orbs are, for the nudge's card; and a click on any orb
-/// while a meeting is due, which brings its card back.
+/// What every orb shares beyond the panel's status: what the notification card is about (a meeting due, input required), where
+/// the visible orbs are, and a click on any of them, which is the card's.
 @MainActor
 public enum OrbAttention {
   public static let changed = Notification.Name("dev.glance.orbAttention")
-  public private(set) static var meeting = false
-  /// Notification cards are showing: the orbs glow as for a meeting.
-  public private(set) static var notice = false
-  /// A Tickets card (the morning top 3, the check-in) is showing: the orbs glow as for a meeting.
-  public private(set) static var card = false
-  static var onOrbClick: (() -> Bool)?
+  /// `meeting` or `waiting`, from the cards (`NoticeCards`); nil when none asks for the user.
+  public private(set) static var cards: String?
   /// The oldest pending Claude prompt's caption ("my-app needs you: Bash command"); the orbs show `waiting`.
   public private(set) static var prompt: String?
-  /// A click on any orb while a prompt is pending opens its card (spec 2026-10-11-needs-input-orb-design.md §2).
-  public static var onPromptClick: (() -> Void)?
 
   private final class Entry {
     weak var orb: AnyObject?
@@ -36,10 +29,9 @@ public enum OrbAttention {
   /// What the latest session said it's doing ("glance: Running tests"), for the orb's tooltip.
   public private(set) static var caption: String?
 
-  /// The mode an orb shows for the panel's `mode`: fn held for the channel first, then a pending Claude prompt, then a
-  /// meeting (or notification / Tickets cards), then the channel, then the panel (`OrbModes.pick`).
+  /// The mode an orb shows for the panel's `mode` (`OrbModes.pick`).
   public static func mode(_ panelMode: String) -> String {
-    OrbModes.pick(panel: panelMode, channel: channelMode, attention: meeting || notice || card, prompt: prompt != nil)
+    OrbModes.pick(panel: panelMode, channel: channelMode, cards: cards, prompt: prompt != nil)
   }
 
   public static func setPrompt(_ caption: String?) {
@@ -61,26 +53,9 @@ public enum OrbAttention {
     NotificationCenter.default.post(name: changed, object: nil)
   }
 
-  static func setMeeting(_ on: Bool) {
-    guard on != meeting else { return }
-    meeting = on
-    NotificationCenter.default.post(name: changed, object: nil)
-  }
-
-  /// Notification cards came or went (`NudgeStack`): the orbs show `meeting` while any shows. A meeting under way
-  /// already has them there, so only a change the orbs can see is posted.
-  static func setNotice(_ on: Bool) {
-    guard on != notice else { return }
-    notice = on
-    guard !meeting else { return }
-    NotificationCenter.default.post(name: changed, object: nil)
-  }
-
-  /// A Tickets card came or went (`TicketsCard`): as `setNotice`, posted only when the orbs can see the change.
-  static func setCard(_ on: Bool) {
-    guard on != card else { return }
-    card = on
-    guard !meeting, !notice else { return }
+  static func setCards(_ mode: String?) {
+    guard mode != cards else { return }
+    cards = mode
     NotificationCenter.default.post(name: changed, object: nil)
   }
 
@@ -94,12 +69,6 @@ public enum OrbAttention {
     entries.filter { $0.orb != nil }.compactMap { $0.frame() }
   }
 
-  /// An orb was clicked: true when a prompt card or the meeting nudge took the click.
-  public static func orbClicked() -> Bool {
-    if prompt != nil, let onPromptClick {
-      onPromptClick()
-      return true
-    }
-    return onOrbClick?() ?? false
-  }
+  /// An orb was clicked: true when the notification card, or one put away, took the click.
+  public static func orbClicked() -> Bool { NoticeCards.shared.tap() }
 }

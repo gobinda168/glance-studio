@@ -402,7 +402,7 @@ private struct DoNotDisturbSwitch: View {
         }
         .padding(.leading, 2)
         .frame(height: 30)
-        .help("No nudge cards while it's on; everything still lands here")
+        .help("No cards come up while it's on; everything still lands here")
     }
 }
 

@@ -447,7 +447,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "glance=\"$SRCROOT/../..\"\ndest=\"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH\"\nrm -rf \"$dest/Web\" \"$dest/Kokoro\"\ncp -R \"$glance/Web\" \"$dest/Web\"\nif [ -d \"$glance/.models/kokoro\" ]; then\n  mkdir -p \"$dest/Kokoro\"\n  cp -R \"$glance/.models/kokoro/.\" \"$dest/Kokoro/\"\nelse\n  echo \"warning: no Kokoro models in $glance/.models/kokoro (run scripts/build.sh once); Kokoro falls back to the Mac voice\"\nfi\n# The licence of the terminal this app is built on, kept in the bundle as its terms require.\ncat \"$SRCROOT/../LICENSE\" \"$glance/assets/licenses/third-party.txt\" > \"$dest/Acknowledgements.txt\"\n# The Glance extension for the editor tab's VS Code (installed into the editor server at start).\nvsix=$(ls -t \"$glance\"/vscode/*.vsix 2>/dev/null | head -1)\nif [ -n \"$vsix\" ]; then cp \"$vsix\" \"$dest/GlanceExtension.vsix\"; else echo \"warning: no Glance extension (.vsix) in $glance/vscode\"; fi\n";
+			shellScript = "glance=\"$SRCROOT/../..\"\ndest=\"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH\"\nrm -rf \"$dest/Web\" \"$dest/Kokoro\"\ncp -R \"$glance/Web\" \"$dest/Web\"\nif [ -d \"$glance/.models/kokoro\" ]; then\n  mkdir -p \"$dest/Kokoro\"\n  cp -R \"$glance/.models/kokoro/.\" \"$dest/Kokoro/\"\nelse\n  echo \"warning: no Kokoro models in $glance/.models/kokoro (run scripts/build.sh once); Kokoro falls back to the Mac voice\"\nfi\n# The licence of the terminal this app is built on, kept in the bundle as its terms require.\ncat \"$SRCROOT/../LICENSE\" \"$glance/assets/licenses/third-party.txt\" > \"$dest/Acknowledgements.txt\"\n";
 			showEnvVarsInLog = 0;
 		};
 /* End PBXShellScriptBuildPhase section */

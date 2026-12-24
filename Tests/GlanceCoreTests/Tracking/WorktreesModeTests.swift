@@ -2,8 +2,8 @@ import Testing
 @testable import GlanceCore
 
 struct WorktreesModeTests {
-  @Test func worktreesIsADevelopmentFeatureWithItsOwnStripItem() {
-    #expect(!Feature.worktrees.isGA)
+  @Test func worktreesIsInEveryBuildWithItsOwnStripItem() {
+    #expect(Feature.worktrees.isGA)
     #expect(Feature.worktrees.title == "Worktrees")
     #expect(SidebarMode.worktrees.feature == .worktrees)
     #expect(SidebarMode.worktrees.icon == .branch)

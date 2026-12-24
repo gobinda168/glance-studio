@@ -16,7 +16,6 @@ struct SecureEnclaveKey: SecretKeyAgreement {
     SecretVault.standardFile.deletingLastPathComponent().appendingPathComponent("secrets.key")
   }
   static let reason = "unlock your Glance secrets"
-  private static let touchIDUnavailable = "Touch ID isn't available right now."
 
   let handle: Data
   let publicKey: P256.KeyAgreement.PublicKey
@@ -33,9 +32,9 @@ struct SecureEnclaveKey: SecretKeyAgreement {
         throw SecretVault.Failure.keyUnavailable("Its key isn't protected by Touch ID.")
       case .unusable where !create:
         throw SecretVault.Failure.keyUnavailable("Its key no longer works (the fingerprints changed, or it was replaced).")
-      case .touchIDUnavailable:
+      case .touchIDUnavailable(let why):
         // Even with no vault yet: the key may be fine once Touch ID is back, so it isn't replaced.
-        throw SecretVault.Failure.keyUnavailable(touchIDUnavailable)
+        throw SecretVault.Failure.keyUnavailable(why)
       case .unprotected, .unusable: break   // no vault yet: make a new key below
       }
     } else if !create {
@@ -51,7 +50,7 @@ struct SecureEnclaveKey: SecretKeyAgreement {
     let key: SecureEnclaveKey
     switch check(created.dataRepresentation) {
     case .protected(let checked): key = checked
-    case .touchIDUnavailable: throw SecretVault.Failure.keyUnavailable(touchIDUnavailable)
+    case .touchIDUnavailable(let why): throw SecretVault.Failure.keyUnavailable(why)
     case .unprotected, .unusable: throw SecretVault.Failure.keyUnavailable("Its new key isn't protected by Touch ID.")
     }
     let manager = FileManager.default
@@ -68,8 +67,9 @@ struct SecureEnclaveKey: SecretKeyAgreement {
     case unprotected
     /// Not a Secure Enclave key of this Mac, or one retired by a fingerprint change.
     case unusable
-    /// Touch ID can't be used now (locked out after failed tries, or no sensor while the lid is closed).
-    case touchIDUnavailable
+    /// Touch ID can't be used now (locked out after failed tries, no sensor while the lid is closed, or its keyboard
+    /// is off), and why, in words for the user.
+    case touchIDUnavailable(String)
   }
 
   /// Uses the key once with interaction forbidden: a key that needs Touch ID fails at once with "user interaction
@@ -88,8 +88,16 @@ struct SecureEnclaveKey: SecretKeyAgreement {
       if hasLAError(error, [.notInteractive]) {
         return .protected(SecureEnclaveKey(handle: handle, publicKey: key.publicKey))
       }
-      return hasLAError(error, [.biometryLockout, .biometryNotAvailable]) ? .touchIDUnavailable : .unusable
+      return unavailable(error).map(Check.touchIDUnavailable) ?? .unusable
     }
+  }
+
+  /// Why Touch ID can't be used now, when that's what the error says; nil means the key itself is at fault.
+  static func unavailable(_ error: Error) -> String? {
+    if hasLAError(error, [.biometryDisconnected, .biometryNotPaired]) {
+      return "Connect your Touch ID keyboard, then try again."
+    }
+    return hasLAError(error, [.biometryLockout, .biometryNotAvailable]) ? "Touch ID isn't available right now." : nil
   }
 
   /// One of these LocalAuthentication errors, itself or under the error that carries it.

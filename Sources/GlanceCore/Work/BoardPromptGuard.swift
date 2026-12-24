@@ -69,6 +69,65 @@ public enum BoardPromptGuard {
     }
   }
 
+  // MARK: The Needs you panel
+
+  /// How the panel may answer a prompt. It has the room to show a plan or a long list whole, so it answers those too.
+  public enum Way: Equatable, Sendable {
+    /// As a card on the board: checked at the click and again just before Enter.
+    case strict
+    /// A plan, a multi-select or a long list: checked at the click (`dialogRefusal`).
+    case dialog
+    /// Not here: open the session.
+    case open
+  }
+
+  public static func way(_ prompt: PendingPrompt, session: String) -> Way {
+    if offersAnswers(prompt, session: session) { return .strict }
+    // Without the owner check a plan could be another session's in the same folder: the book picks the call by folder.
+    guard !prompt.call.id.isEmpty, PromptDetail.belongs(prompt, to: session), let question = prompt.screen.question,
+      !question.isEmpty, let first = prompt.screen.options.first else { return .open }
+    // The page after a call's last question: it has no key hints, and asks only whether to send the answers.
+    if prompt.kind == .question, prompt.screen.kind == nil, PromptKeys.isSubmit(first.label) { return .dialog }
+    guard prompt.screen.kind == prompt.kind else { return .open }
+    switch prompt.kind {
+    case .permission: return .open
+    case .question: return callAsks(prompt.call, question) ? .dialog : .open
+    case .plan: return plan(prompt) != nil ? .dialog : .open
+    }
+  }
+
+  /// The plan being approved, whole.
+  public static func plan(_ prompt: PendingPrompt) -> String? {
+    guard prompt.kind == .plan, let plan = prompt.call.input["plan"]?.string, !plan.isEmpty else { return nil }
+    return plan
+  }
+
+  /// What it asks, for the card: the file or command when the call is known to be the one on screen, else its question.
+  public static func line(_ prompt: PendingPrompt, session: String) -> String? {
+    guard prompt.kind == .permission, PromptDetail.belongs(prompt, to: session), PromptDetail.callIsOnScreen(prompt.call, prompt.screen)
+    else { return prompt.screen.question }
+    switch prompt.call.name {
+    case "Bash": return prompt.call.input["command"]?.string.map { "Run " + ($0.split(whereSeparator: \.isNewline).first ?? "") }
+    case "Edit", "MultiEdit", "Write": return prompt.call.input["file_path"]?.string.map { "Edit " + ($0 as NSString).lastPathComponent }
+    default: return prompt.screen.question
+    }
+  }
+
+  /// `refusal` for what isn't one of the board's button answers: a plan, a tick, Submit, or typed words. A tick may be given
+  /// while other boxes differ from what was drawn; anything that settles the dialog may not.
+  public static func dialogRefusal(_ answer: PromptAnswer, shown: PendingPrompt, session: String, linked: String?, live: PendingPrompt?,
+                                   screen: DialogScreen?) -> Refusal? {
+    guard way(shown, session: session) != .open else { return .notReadable }
+    guard linked == session else { return .sessionChanged }
+    guard let live, live.surface == shown.surface else { return .promptGone }
+    guard live.call == shown.call else { return .callChanged }
+    guard let screen else { return .screenUnread }
+    guard screen.question == shown.screen.question, screen.labels == shown.screen.labels, screen.kind == shown.screen.kind
+    else { return .screenChanged }
+    if case .toggle = answer { return nil }
+    return screen.options == shown.screen.options && screen.detail == shown.screen.detail ? nil : .screenChanged
+  }
+
   /// How often Enter reads the highlight while it waits, and for how long, from the first read. A pty doesn't lose keys, but
   /// Claude can: two arrows taken as one while its event loop stalls, or a keybind on an arrow. Row 1 is Yes and the arrows
   /// go down, so a lost arrow lands nearer to yes. Half a second covers a slow redraw; the arrows may still arrive later, and

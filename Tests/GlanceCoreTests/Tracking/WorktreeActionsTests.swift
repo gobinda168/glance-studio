@@ -90,10 +90,45 @@ struct WorktreeActionsTests {
     #expect(FileManager.default.fileExists(atPath: repo.main + "/stay.txt"))
   }
 
+  /// A branch in a worktree of its own with one commit.
+  private func branch(_ repo: ActionScratch, _ name: String) throws -> String {
+    let made = try WorktreeActions.create(repoRoot: repo.main, task: name, from: nil).get()
+    try "\(name)\n".write(toFile: made.path + "/\(name).txt", atomically: true, encoding: .utf8)
+    try #require(WorktreeActions.commit(worktree: made.path, files: ["\(name).txt"], message: name) == nil)
+    return made.branch
+  }
+
+  @Test func whatCountsAsMerged() throws {
+    let repo = try ActionScratch()
+    defer { try? FileManager.default.removeItem(at: repo.base) }
+    // Off main before anything else lands there.
+    let new = try WorktreeActions.create(repoRoot: repo.main, task: "new", from: nil).get().branch
+    let forward = try branch(repo, "forward")
+    try repo.run("merge", "-q", "--ff-only", forward)
+    let merged = try branch(repo, "merged"), squashed = try branch(repo, "squashed"), open = try branch(repo, "open")
+    try repo.run("merge", "-q", "--no-ff", "-m", "merge", merged)
+    try repo.run("merge", "-q", "--squash", squashed)
+    try repo.run("commit", "-qm", "squashed")
+    let states = BranchStates(mainRoot: repo.main)
+    #expect(states.state(of: merged) == .merged)
+    #expect(states.state(of: new) == .nothingNew && states.state(of: forward) == .nothingNew)
+    #expect(states.state(of: squashed) == .unmerged && states.state(of: open) == .unmerged && states.state(of: nil) == .unmerged)
+    #expect([new, forward, merged, squashed, open].map { WorktreeActions.isMerged(branch: $0, mainRoot: repo.main) } == [false, false, true, false, false])
+  }
+
+  @Test func aFailedReadMergesNothing() {
+    #expect(BranchStates(mainRoot: "/nowhere-\(UUID().uuidString)").state(of: "main") == .unmerged)
+    #expect(BranchStates(merged: "refs/heads/x abc\n", line: nil).state(of: "x") == .unmerged)
+    #expect(BranchStates(merged: "refs/heads/x abc\n", line: "").state(of: "x") == .unmerged)
+    #expect(BranchStates(merged: "refs/heads/x abc\n", line: "def\n").state(of: "x") == .merged)
+  }
+
   @Test func removesOnlyAMergedCleanWorktree() throws {
     let repo = try ActionScratch()
     defer { try? FileManager.default.removeItem(at: repo.base) }
-    let made = try WorktreeActions.create(repoRoot: repo.main, task: "done", from: nil).get()
+    let name = try branch(repo, "done")
+    try repo.run("merge", "-q", "--no-ff", "-m", "merge", name)
+    let made = (path: repo.base.appendingPathComponent("app-done").path, branch: name)
     #expect(WorktreeActions.isMerged(branch: made.branch, mainRoot: repo.main))
     try "dirty\n".write(toFile: made.path + "/x.txt", atomically: true, encoding: .utf8)
     #expect(WorktreeActions.remove(worktree: made.path, branch: made.branch, mainRoot: repo.main) != nil)

@@ -17,10 +17,15 @@ public enum SessionName {
     return fallback(id, task: task)
   }
 
+  /// Without the marks pasted pictures leave (`[Image #1]`). Empty when there is nothing else.
+  public static func clean(_ text: String) -> String {
+    text.replacingOccurrences(of: #"\s*\[Image #\d+\]"#, with: "", options: .regularExpression).trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
   /// The name without the summary: what the board shows until it has read the summary off the main thread.
   public static func fallback(_ id: String, task: String?) -> String {
     // A session started from a recap has its context ahead of what was typed: the name is the typed part.
-    if let task = task.map(RecapText.typedText)?.trimmingCharacters(in: .whitespacesAndNewlines), !task.isEmpty {
+    if let task = task.map({ clean(RecapText.typedText($0)) }), !task.isEmpty {
       return task.count > 60 ? String(task.prefix(57)) + "…" : task
     }
     return "session " + id.prefix(8)

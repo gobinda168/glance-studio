@@ -80,7 +80,8 @@ public enum ChannelWire {
   }
 
   public enum ToShim: Equatable, Sendable {
-    case welcome(assistant: Bool, label: String)
+    /// `web`: the browser column is on, so the session gets its tools.
+    case welcome(assistant: Bool, label: String, web: Bool = false)
     case result(callID: String, value: JSONValue, isError: Bool)
     case push(content: String, meta: [String: String])
     case verdict(requestID: String, allow: Bool)
@@ -88,8 +89,8 @@ public enum ChannelWire {
     public var line: String {
       let value: JSONValue
       switch self {
-      case .welcome(let assistant, let label):
-        value = ["type": "welcome", "assistant": .bool(assistant), "label": .string(label)]
+      case .welcome(let assistant, let label, let web):
+        value = ["type": "welcome", "assistant": .bool(assistant), "label": .string(label), "web": .bool(web)]
       case .result(let callID, let result, let isError):
         value = ["type": "result", "callID": .string(callID), "value": result, "isError": .bool(isError)]
       case .push(let content, let meta):
@@ -105,7 +106,7 @@ public enum ChannelWire {
       switch value["type"]?.string {
       case "welcome":
         guard let assistant = value["assistant"]?.bool else { return nil }
-        self = .welcome(assistant: assistant, label: value["label"]?.string ?? "")
+        self = .welcome(assistant: assistant, label: value["label"]?.string ?? "", web: value["web"]?.bool ?? false)
       case "result":
         guard let callID = value["callID"]?.string, let result = value["value"] else { return nil }
         self = .result(callID: callID, value: result, isError: value["isError"]?.bool ?? false)

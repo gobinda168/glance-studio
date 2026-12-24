@@ -39,8 +39,24 @@ public final class OrbChannelHub: ObservableObject {
   /// `tell`: Studio shows the markdown in Glance's card (session, markdown, size, read it aloud, and the question it
   /// answers, shown muted above it: the orb assistant's).
   public var onTell: ((ChannelBook.Session, String, TellCard.Size, Bool, String?) -> Void)?
+  /// Studio: the pet while it shows. The assistant is the pet then: it says the answers itself, and no card opens.
+  public var petTalk: PetTalk?
   /// Studio: whether Feature.secrets is on.
   public var secretsEnabled: () -> Bool = { false }
+  /// Studio: whether the browser column is on, and what carries out a `web_*` call in the column beside that `claude`.
+  public var webEnabled: () -> Bool = { false }
+  public var webCall: ((WebCaller, WebCall) async -> (JSONValue, Bool))?
+  /// Who makes a `web_*` call: a `claude` whose own child is on the other end of the socket.
+  public struct WebCaller: Sendable {
+    public let session: SessionID
+    public let claudePID: Int32
+  }
+  /// Each session's `claude`, once that was checked (`greet`).
+  private var claudePIDs: [SessionID: Int32] = [:]
+  /// `confirm` cards waiting on the user, by their own call id.
+  private var confirms: [String: (session: SessionID, card: String, answer: CheckedContinuation<Bool, Never>)] = [:]
+  /// How long a `confirm` card waits; no answer is a no.
+  static let confirmSeconds = 120
   /// Each connection's peer pid (the shim, from the socket) and the folder Studio verified for its session.
   private var peerPIDs: [SessionID: pid_t] = [:]
   private var secretFolders: [SessionID: String] = [:]
@@ -58,8 +74,6 @@ public final class OrbChannelHub: ObservableObject {
 
   private let server = ChannelServer()
   private var clock: Timer?
-  /// The permission card last read aloud.
-  private var spokenPermissionID: String?
   /// An `approve` call of the assistant's waiting on its permission card.
   private struct Approval {
     let session: SessionID
@@ -74,7 +88,9 @@ public final class OrbChannelHub: ObservableObject {
   /// The assistant's waiting `approve` calls, by request id ("approve-<session>-<call>").
   private var approvals: [String: Approval] = [:]
 
-  private init() {}
+  private init() {
+    SpeechQueue.shared.onSpeaking = { [weak self] on in self?.speaking = on }
+  }
 
   public func start() {
     guard !running else { return }
@@ -96,26 +112,29 @@ public final class OrbChannelHub: ObservableObject {
     failure = nil
     let hub = NotificationHub.shared
     hub.start()
-    if hub.onNudge == nil { hub.onNudge = { NudgeStack.shared.show($0) } }
-    SpeechQueue.shared.onSpeaking = { [weak self] on in self?.speaking = on }
     assistantCall = { [weak self] id, callID, call in self?.assistantCalled(id, callID, call) }
     isAssistant = { pid in OrbAssistant.shared.pid == pid }
     OrbAssistant.wireRestart()
   }
 
   /// Studio: whether Glance's panel (or the overlay's) is reading a reply; sessions' speech waits for it.
-  public static func setOtherSpeech(_ check: @escaping () -> Bool) { SpeechQueue.shared.otherSpeech = check }
+  public static func setOtherSpeech(_ check: @escaping () -> Bool) {
+    _ = shared // the orbs follow the voice with the channel off too
+    SpeechQueue.shared.otherSpeech = check
+  }
   /// Stops what the orb is saying, without closing anything: another voice is starting.
   public static func stopSpeech() { SpeechQueue.shared.stopAll() }
 
   public func stop() {
     guard running else { return }
+    petTalk?.end()
     server.stop()
     SpeechQueue.shared.stopAll()
     running = false
     approvals.removeAll()
     OrbAssistant.shared.end()
     for id in Array(book.sessions.keys) { book.close(id) }
+    endConfirms { _ in true }
     changed()
   }
 
@@ -140,11 +159,14 @@ public final class OrbChannelHub: ObservableObject {
     // The folder secrets are fenced by: the real `claude`'s cwd, only when the socket's peer is that claude's child
     // (the shim's own word for it doesn't count). A parent of 0 or 1 is no parent. A second hello starts over.
     secretFolders[id] = nil
-    if !assistant, hello.ppid > 1, let peer = peerPIDs[id], peer > 0, ProcessTable.parent(of: peer) == hello.ppid,
-       let cwd = ProcessTable.cwd(of: hello.ppid) {
-      secretFolders[id] = cwd
+    claudePIDs[id] = nil
+    if !assistant, hello.ppid > 1, let peer = peerPIDs[id], peer > 0, ProcessTable.parent(of: peer) == hello.ppid {
+      secretFolders[id] = ProcessTable.cwd(of: hello.ppid)
+      claudePIDs[id] = hello.ppid
     }
-    server.send(ChannelWire.ToShim.welcome(assistant: assistant, label: label).line, to: id)
+    // The browser column is a Studio tab's, so a session elsewhere doesn't hear of its tools.
+    let web = place.surface != nil && claudePIDs[id] != nil && webEnabled()
+    server.send(ChannelWire.ToShim.welcome(assistant: assistant, label: label, web: web).line, to: id)
     changed()
   }
 
@@ -152,9 +174,11 @@ public final class OrbChannelHub: ObservableObject {
     approvals = approvals.filter { $0.value.session != id }
     peerPIDs[id] = nil
     secretFolders[id] = nil
+    claudePIDs[id] = nil
     connections[id] = nil
     SecretsService.shared.sessionEnded(id)
     book.close(id)
+    endConfirms { $0 == id }
     changed()
   }
 
@@ -231,11 +255,48 @@ public final class OrbChannelHub: ObservableObject {
         guard let self, let connection, connections[id] == connection else { return }
         reply(id, callID, answer.0, isError: answer.1)
       }
-    case .approve, .notifications, .calendar, .sessions, .meetingNotes, .tickets, .open, .messageSession, .startSession:
+    case .web(let request):
+      guard webEnabled(), let webCall else {
+        reply(id, callID, "The browser column is off in Glance Studio.", isError: true)
+        break
+      }
+      guard let claude = claudePIDs[id] else {
+        reply(id, callID, "web_* tools need Claude running in a Glance Studio tab; use the glance-browser tools instead.",
+              isError: true)
+        break
+      }
+      let connection = connections[id]
+      Task { @MainActor [weak self] in
+        let answer = await webCall(WebCaller(session: id, claudePID: claude), request)
+        guard let self, let connection, connections[id] == connection else { return }
+        reply(id, callID, answer.0, isError: answer.1)
+      }
+    case .approve, .notifications, .calendar, .sessions, .meetingNotes, .tickets, .open, .messageSession, .startSession,
+         .remember, .forget:
       if let assistantCall { assistantCall(id, callID, call) }
       else { reply(id, callID, "The orb assistant isn't running.", isError: true) }
     }
     changed()
+  }
+
+  /// An Allow / Deny card for something a session is about to do. ✕, no answer in time and the session ending are a no.
+  public func confirm(session: SessionID, question: String) async -> Bool {
+    guard book.sessions[session] != nil else { return false }
+    // Not guessable: a session picks its own call ids, and one of them must never stand for this card.
+    let callID = "confirm-" + UUID().uuidString
+    return await withCheckedContinuation { answer in
+      let asked = book.ask(session: session, callID: callID, question: question, choices: ["Allow", "Deny"],
+                           allowText: false, wait: Self.confirmSeconds, now: Date())
+      confirms[callID] = (session, asked.id, answer)
+      changed()
+    }
+  }
+
+  private func endConfirms(_ ended: (SessionID) -> Bool) {
+    for (callID, waiting) in confirms where ended(waiting.session) {
+      confirms[callID] = nil
+      waiting.answer.resume(returning: false)
+    }
   }
 
   /// The orb assistant's own calls: `approve` (its permission prompt tool) passes a read straight through and puts
@@ -248,7 +309,7 @@ public final class OrbChannelHub: ObservableObject {
       let requestID = "approve-\(id)-\(callID)"
       let request = ChannelWire.PermissionRequest(requestID: requestID, tool: AssistantPolicy.describe(tool: tool),
                                                   description: "", input: input.text)
-      // Read aloud when it's the active card (`speakActivePermission`), as sessions' prompts are.
+      // Read aloud when its card comes up (`speakPermission`), as sessions' prompts are.
       let now = Date()
       let cardID = book.permission(session: id, request: request, now: now)
       approvals[requestID] = Approval(session: id, callID: callID, input: input, cardID: cardID,
@@ -284,13 +345,51 @@ public final class OrbChannelHub: ObservableObject {
     changed()
   }
 
-  /// The permission card the keys act on, once it is the active one: read it aloud (once per card).
-  private func speakActivePermission() {
-    guard let card = book.active, card.id != spokenPermissionID, case .permission(_, let tool, _) = card.kind else {
-      return
+  /// The book's cards that have one on screen, or in line.
+  private var shownCards: Set<String> = []
+
+  private func showCards() {
+    let cards = NoticeCards.shared, ids = Set(book.cards.map(\.id))
+    shownCards.subtracting(ids).forEach { cards.drop("ask:" + $0) }
+    for card in book.cards {
+      let session = book.sessions[card.session], isNew = !shownCards.contains(card.id), id = "ask:" + card.id
+      shownCards.insert(card.id)
+      // This runs twice a second while a card waits: the session's name is on disk, so it's read once.
+      let name = isNew ? session?.surface.flatMap(cards.sessionName) : names[card.id]
+      names[card.id] = name
+      cards.show(id, .of(card, from: session, name: name), fresh: isNew, cameUp: { [weak self] in self?.speakPermission(card) },
+                 act: { [weak self] in self?.act($0, $1, on: card) })
     }
-    spokenPermissionID = card.id
-    guard Prefs.orbChannelReadQuestions, SpeechQueue.quietReason() == nil,
+    shownCards = ids
+    names = names.filter { ids.contains($0.key) }
+  }
+  private var names: [String: String] = [:]
+
+  private func act(_ act: CardAct, _ via: ChannelBook.Via, on card: ChannelBook.Card) {
+    switch (act, card.kind) {
+    case (.answer(let index), .question(let titles, _)) where titles.indices.contains(index): answer(card.id, .choice(titles[index]), via: via)
+    case (.answer(let index), .nudge(let titles)) where titles.indices.contains(index): answer(card.id, .action(titles[index]), via: via)
+    case (.answer(let index), .permission): answer(card.id, index == 0 ? .allow : .deny, via: via)
+    case (.text(let words), .nudge):
+      // A message to the session, through its channel; the message is the nudge's answer.
+      guard push(to: card.session, text: words, via: .text) else {
+        return NoticeCards.shared.refuse(words, "Couldn't reach \(book.sessions[card.session]?.label ?? "Claude").")
+      }
+      answer(card.id, .dismissed, via: .text)
+    case (.text(let words), _): answer(card.id, .text(words), via: via == .voice ? .voice : .text)
+    case (.open, _):
+      guard let session = book.sessions[card.session] else { return }
+      // Only the card can answer a question, so it stays; a nudge has been seen, and waits behind the pet.
+      if case .nudge = card.kind { NoticeCards.shared.putAway("ask:" + card.id) }
+      onOpenSession?(session)
+    case (.close, _): answer(card.id, .dismissed, via: .click)
+    default: break
+    }
+  }
+
+  /// A permission is read aloud once, when its card comes up.
+  private func speakPermission(_ card: ChannelBook.Card) {
+    guard case .permission(_, let tool, _) = card.kind, Prefs.orbChannelReadQuestions, SpeechQueue.quietReason() == nil,
           let label = book.sessions[card.session]?.label else { return }
     SpeechQueue.shared.say("\(label) wants to use \(tool). Allow?", interrupt: false) { _ in }
   }
@@ -307,12 +406,6 @@ public final class OrbChannelHub: ObservableObject {
             isError: false)
     }
     perform(book.answer(cardID, answer, via: via))
-    changed()
-  }
-
-  /// The next waiting card becomes the active one.
-  public func next() {
-    book.next()
     changed()
   }
 
@@ -366,13 +459,17 @@ public final class OrbChannelHub: ObservableObject {
   }
 
   public func reply(_ id: SessionID, _ callID: String, _ value: JSONValue, isError: Bool) {
+    // A `confirm` card's answer: it's ours, not a call of the session's.
+    if let waiting = confirms.removeValue(forKey: callID) {
+      book.discard(waiting.card)
+      return waiting.answer.resume(returning: value["answer"] == "Allow")
+    }
     server.send(ChannelWire.ToShim.result(callID: callID, value: value, isError: isError).line, to: id)
   }
 
   /// After every change: the orb, and the clock that times waiting calls and fading states.
   func changed() {
-    ChannelCards.shared.update(book: book)
-    speakActivePermission()
+    showCards()
     let now = Date()
     refreshOrb(now: now)
     let needsClock = book.needsClock(now: now) || !approvals.isEmpty

@@ -41,7 +41,7 @@ enum ProjectSwitch {
         case .reuse(let id):
             select(id, near: window)
         case .create:
-            EditorTabs.open(EditorTabs.preferredKind, root: SessionMatch.normalize(project, home: home), from: window)
+            EditorTabs.open(root: SessionMatch.normalize(project, home: home), from: window)
             HomeTabs.recordProject(from: project)
         }
     }
@@ -52,29 +52,7 @@ enum ProjectSwitch {
                                         memory: TabSidebarModel.shared.memory(near: window), home: NSHomeDirectory())
         switch target {
         case .reuse(let id): select(id, near: window)
-        case .create: EditorBridgeActions.openTerminalTab(cwd: project, near: window)
-        }
-    }
-
-    /// What a click will do, for the top bar item's help text.
-    static func help(for window: NSWindow?) -> String {
-        guard let window, let project = project(of: window) else { return "" }
-        let name = EditorFolderPicker.name(project)
-        let home = NSHomeDirectory()
-        switch direction(for: window) {
-        case .toEditor:
-            if TabSwitch.isProjectless(project, home: home) { return "Choose a project to open in the editor (⌥⌘E)" }
-            if case .reuse = TabSwitch.editor(for: project, editors: editors(near: window), home: home) {
-                return "Go to the \(name) editor tab (⌥⌘E)"
-            }
-            return "Open \(name) in a new editor tab (⌥⌘E)"
-        case .toTerminal:
-            let target = TabSwitch.terminal(for: project, terminals: terminals(near: window),
-                                            memory: TabSidebarModel.shared.memory(near: window), home: home)
-            if case .reuse = target { return "Go to the last terminal in \(name) (⌥⌘E)" }
-            return "Open a terminal in \(name) (⌥⌘E)"
-        case nil:
-            return ""
+        case .create: TabSidebarModel.openTerminalTab(cwd: project, near: window)
         }
     }
 

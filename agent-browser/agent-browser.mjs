@@ -80,16 +80,29 @@ function run(command, commandArgs, cwd) {
 const npm = () => path.join(path.dirname(process.execPath), "npm");
 const installs = new Map(); // folder → Promise
 
+/**
+ * Whether a folder's Playwright and Chromium are both in place. The marker alone isn't enough: Chromium itself lives in
+ * ~/Library/Caches/ms-playwright, which can be cleared while the marker stays.
+ */
+function ready(folder, version) {
+  if (installedVersion(folder) !== version || !fs.existsSync(path.join(folder, CHROMIUM_OK))) return false;
+  try {
+    return fs.existsSync(createRequire(path.join(folder, "package.json"))("playwright-core").chromium.executablePath());
+  } catch {
+    return false;
+  }
+}
+
 /** Installs playwright-core@version (and, for Glance's pin, @playwright/mcp) plus its Chromium. */
 export function ensurePlaywright(home, version) {
   const folder = folderFor(home, version);
-  if (installedVersion(folder) === version && fs.existsSync(path.join(folder, CHROMIUM_OK))) return Promise.resolve(folder);
+  if (ready(folder, version)) return Promise.resolve(folder);
   if (installs.has(folder)) return installs.get(folder);
   const work = (async () => {
     fs.mkdirSync(folder, { recursive: true });
     const unlock = await lock(folder);
     try {
-      if (installedVersion(folder) === version && fs.existsSync(path.join(folder, CHROMIUM_OK))) return folder;
+      if (ready(folder, version)) return folder;
       await install(folder, version);
     } finally {
       unlock();
@@ -120,9 +133,10 @@ async function install(folder, version) {
   if (!fs.existsSync(path.join(folder, "package.json"))) {
     fs.writeFileSync(path.join(folder, "package.json"), JSON.stringify({ name: "glance-agent-browser", private: true }) + "\n");
   }
-  // A folder from the headless days (.chromium-ok) has its packages: it only needs the full Chromium. Otherwise an
-  // earlier install didn't finish and its node_modules may be half written, so start over.
-  const packagesDone = installedVersion(folder) === version && fs.existsSync(path.join(folder, ".chromium-ok"));
+  // A folder with a marker (.chromium-ok is from the headless days) has its packages: it only needs the full Chromium.
+  // Otherwise an earlier install didn't finish and its node_modules may be half written, so start over.
+  const packagesDone =
+    installedVersion(folder) === version && [CHROMIUM_OK, ".chromium-ok"].some((marker) => fs.existsSync(path.join(folder, marker)));
   if (!packagesDone) {
     fs.rmSync(path.join(folder, "node_modules"), { recursive: true, force: true });
     emit({ event: "installing", what: `Playwright ${version}` });

@@ -15,8 +15,14 @@ public final class TimelineFeed {
 
   /// How much of a large file is read at the start; the board follows many sessions, so it asks for less.
   private let limit: UInt64
+  /// Starts again from the file's end once it has read several times `limit`: for the board, which follows sessions all
+  /// day and needs only their latest words.
+  private let rolls: Bool
 
-  public init(initialLimit: UInt64 = TimelineFeed.initialLimit) { limit = initialLimit }
+  public init(initialLimit: UInt64 = TimelineFeed.initialLimit, rolls: Bool = false) {
+    limit = initialLimit
+    self.rolls = rolls
+  }
 
   /// Follows `path` (rows' paths relative to `root`) from scratch; nil stops. The same path again does nothing.
   public func follow(_ path: String?, root: String?) {
@@ -25,7 +31,7 @@ public final class TimelineFeed {
     self.path = path
     guard let path else { return }
     let mine = generation
-    let reader = Reader(path: path, root: root, limit: limit) { [weak self] timeline in
+    let reader = Reader(path: path, root: root, limit: limit, rollAfter: rolls ? limit * 4 : nil) { [weak self] timeline in
       Task { @MainActor in
         guard let self, self.generation == mine, self.path == path else { return }
         self.onChange?(timeline)
@@ -44,7 +50,9 @@ public final class TimelineFeed {
 
   /// Owns the file handle, the builder and the watch; touched only on its queue.
   private final class Reader: @unchecked Sendable {
-    private let path: String, root: String?, limit: UInt64
+    private let path: String, root: String?, limit: UInt64, rollAfter: UInt64?
+    /// Where the timeline held now starts in the file.
+    private var began: UInt64 = 0
     private let deliver: @Sendable (SessionTimeline) -> Void
     private let queue = DispatchQueue(label: "dev.glance.timeline-feed", qos: .userInitiated)
     private var timeline: SessionTimeline
@@ -55,22 +63,27 @@ public final class TimelineFeed {
     private var scheduled = false
     private var cancelled = false
 
-    init(path: String, root: String?, limit: UInt64, deliver: @escaping @Sendable (SessionTimeline) -> Void) {
-      self.path = path; self.root = root; self.limit = limit; self.deliver = deliver
+    init(path: String, root: String?, limit: UInt64, rollAfter: UInt64?, deliver: @escaping @Sendable (SessionTimeline) -> Void) {
+      self.path = path; self.root = root; self.limit = limit; self.rollAfter = rollAfter; self.deliver = deliver
       timeline = SessionTimeline(root: root)
     }
 
     func start() {
       queue.async {
-        let size = Self.size(self.path)
-        if size > self.limit {
-          self.offset = size - self.limit
-          self.timeline.truncated = true
-          self.skipToNextLine = true
-        }
+        self.begin(at: Self.size(self.path))
         self.watch()                             // before the read, so nothing appended during it is missed
         self.read()
       }
+    }
+
+    /// From the file's start, or its last `limit` bytes.
+    private func begin(at size: UInt64) {
+      chunker.reset()
+      timeline = SessionTimeline(root: root)
+      offset = size > limit ? size - limit : 0
+      began = offset
+      timeline.truncated = offset > 0
+      skipToNextLine = offset > 0
     }
 
     func cancel() {
@@ -116,9 +129,10 @@ public final class TimelineFeed {
       let size = Self.size(path)
       var rewritten = false
       if size < offset {                         // rewritten from the start
-        offset = 0; skipToNextLine = false; chunker.reset(); timeline = SessionTimeline(root: root)
+        offset = 0; began = 0; skipToNextLine = false; chunker.reset(); timeline = SessionTimeline(root: root)
         rewritten = true
       }
+      if let rollAfter, size - began > rollAfter { begin(at: size) }
       guard size > offset else {
         if rewritten { deliver(timeline) }
         return

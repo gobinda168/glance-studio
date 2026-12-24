@@ -27,6 +27,9 @@ public enum ChannelCall: Equatable, Sendable {
   case secretsList
   case httpRequest(SecretHTTPCall)
 
+  /// The browser column beside the session's terminal: sessions only, with Feature.browserColumn on.
+  case web(WebCall)
+
   // The orb assistant only (spec "The orb assistant").
   case approve(tool: String, input: JSONValue)
   case notifications(filter: String)
@@ -37,6 +40,8 @@ public enum ChannelCall: Equatable, Sendable {
   case open(target: String)
   case messageSession(session: String, text: String)
   case startSession(folder: String, prompt: String)
+  case remember(fact: String)
+  case forget(fact: String)
 }
 
 /// The tools' schemas for `tools/list` and their argument checks. Errors name the field, in a sentence Claude can act
@@ -57,9 +62,11 @@ public enum ChannelTools {
   static let noteTextLimit = 100_000
 
   /// `proof`: list the proof tools too (a session's tools only; the shim passes it when Command Center's hooks are on).
-  public static func definitions(assistant: Bool, proof: Bool = false) -> [JSONValue] {
+  /// `web`: the browser column's too (Studio says whether it's on when it welcomes the session).
+  public static func definitions(assistant: Bool, proof: Bool = false, web: Bool = false) -> [JSONValue] {
     assistant ? sessionTools + captureTools + assistantTools
       : sessionTools + captureTools + secretTools + (proof ? ProofTools.definitions : [])
+        + (web ? WebTools.definitions : [])
   }
 
   static let sessionTools: [JSONValue] = [
@@ -163,6 +170,10 @@ public enum ChannelTools {
     tool("start_session", "Open a new Studio terminal tab in a folder running Claude Code with a first prompt.",
          ["folder": string("The project folder (absolute or ~/…)."), "prompt": string("What to ask Claude.")],
          required: ["folder", "prompt"]),
+    tool("remember", "Keep one short fact about the user, for later conversations. Only what they told you themselves; "
+         + "never a password or a key.", ["fact": string("The fact, at most \(PetMemory.length) characters: \"No meetings before 10:00\".")],
+         required: ["fact"]),
+    tool("forget", "Remove one fact you kept about the user.", ["fact": string("The fact, as you know it.")], required: ["fact"]),
   ]
 
   public static func parse(name: String, arguments: JSONValue, assistant: Bool) -> Result<ChannelCall, Failure> {
@@ -251,6 +262,8 @@ public enum ChannelTools {
         return .success(.httpRequest(SecretHTTPCall(
           secret: try args.text("secret"), method: method, url: try args.text("url"),
           headers: headers, body: body, bodyFile: bodyFile, saveTo: try args.optionalText("save_to"))))
+      case _ where !assistant && WebTools.names.contains(name):
+        return .success(.web(try WebTools.parse(name: name, args)))
       case "approve" where assistant:
         guard let input = args.values["input"], input != .null else { throw Failure("input is required.") }
         return .success(.approve(tool: try args.text("tool_name"), input: input))
@@ -274,6 +287,12 @@ public enum ChannelTools {
         return .success(.messageSession(session: try args.text("session"), text: try args.text("text")))
       case "start_session" where assistant:
         return .success(.startSession(folder: try args.text("folder"), prompt: try args.text("prompt")))
+      case "remember" where assistant:
+        let fact = try args.text("fact")
+        guard fact.count <= PetMemory.length else { throw Failure("fact takes at most \(PetMemory.length) characters.") }
+        return .success(.remember(fact: fact))
+      case "forget" where assistant:
+        return .success(.forget(fact: try args.text("fact")))
       default:
         throw Failure("Unknown tool \(name).")
       }

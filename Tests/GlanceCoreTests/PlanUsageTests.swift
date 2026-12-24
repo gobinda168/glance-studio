@@ -178,3 +178,14 @@ private func reading(_ five: (Double, Double)? = nil, seven: (Double, Double)? =
   let usage = try #require(PlanUsage.parse(payload(seven: (10, 3600)), now: now))
   #expect(usage.hoverText(now: now, updated: now) == "Weekly limit: 10% used, resets in 1h\nupdated just now")
 }
+
+@Test func theBarShowsTheWeekOnlyWhenItMatters() {
+  let window = { PlanUsage.Window(percent: $0, resetsAt: Date(timeIntervalSince1970: 1)) }
+  let labels = { (five: Double?, week: Double?) in
+    PlanUsage(fiveHour: five.map(window), sevenDay: week.map(window)).barWindows.map(\.label)
+  }
+  #expect(labels(57, 13) == ["5h"])
+  #expect(labels(57, 70) == ["5h", "week"])
+  #expect(labels(nil, 13) == ["week"])
+  #expect(labels(57, nil) == ["5h"])
+}

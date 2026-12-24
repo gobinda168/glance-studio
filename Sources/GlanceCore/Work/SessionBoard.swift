@@ -59,6 +59,8 @@ public struct BoardCard: Equatable, Identifiable, Sendable {
     case studio(surface: UUID)
     /// Elsewhere ("Warp"): read-only, as there is no surface to type into.
     case external(String)
+    /// In the Claude app: read-only here too, and it opens there. `running`: its `claude` process is, now.
+    case claudeApp(id: String, running: Bool)
     case nowhere
   }
 

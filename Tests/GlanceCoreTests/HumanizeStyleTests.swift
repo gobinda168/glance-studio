@@ -10,7 +10,7 @@ private let style = "---\nname: Glance Humanize\nkeep-coding-instructions: true\
 
 @Test func claudeDefaultChangesNothing() {
   let args = ChatSession.arguments(sessionID: "abc", resume: false)
-  #expect(HumanizeStyle.apply(.claudeDefault, body: "B", to: args) == args)
+  #expect(HumanizeStyle.apply(.claudeDefault, body: "B", to: args) == args && HumanizeStyle.apply(.short, body: "B", to: args) == args)
   #expect(HumanizeStyle.apply(.humanize, body: "", to: args) == args)
 }
 

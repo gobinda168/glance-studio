@@ -15,7 +15,7 @@ public enum StudioIcons {
     case home, search, plus, refresh, filter, chevronDown, chevronRight, chevronLeft, chevronUp, collapse, check, close
     case clock, alert, bell, checklist, copy, download, pencil, trash, speaker, file, fileNew, play, arrowLeft, reply, spinner, circle
     case pause, split, lock, folder, window, mic, layers, eye, eyeOff, suggest, chart, star, person, globe, more, plug
-    case maximize, minimize
+    case maximize, minimize, idea, sideChat
   }
 
   /// One stroked part of an icon; `dash` is its dash pattern in grid units, empty for a solid line.
@@ -139,6 +139,8 @@ public enum StudioIcons {
     case .folder:
       [.path("M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z")]
     // A prompt with a menu under its cursor: the terminal's suggestions.
+    case .sideChat: [.path("M4 5h16v11H11l-4 4v-4H4z")]
+    case .idea: [.path("M9 17h6M10 20.5h4"), .path("M8.6 14.2a6 6 0 1 1 6.8 0c-.5.4-.9 1-.9 1.7V17h-5v-1.1c0-.7-.4-1.3-.9-1.7z")]
     case .suggest: [.path("m3 4 4 3.5-4 3.5"), .path("M10 11h4"), .rect(8, 14, 13, 7, rx: 2), .path("M11 17.5h7")]
     case .chart: [.path("M3 3v18h18"), .path("m7 15 4-4 3 3 5-6")]
     case .star: [.path("m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z")]

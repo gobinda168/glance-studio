@@ -1,3 +1,4 @@
+import GlanceCore
 import SwiftUI
 
 /// The design system's button (MASTER §8, `.g-btn`), shared by the meeting card and the update toast: primary is
@@ -10,6 +11,8 @@ public struct GlanceButton: View {
 
   private let title: String
   private let systemImage: String?
+  private let icon: StudioIcons.Name?
+  private let hint: String?
   private let style: Style
   private let label: String
   private let height: CGFloat
@@ -19,12 +22,15 @@ public struct GlanceButton: View {
   private let bright: Bool
   private let action: () -> Void
 
-  /// `systemImage`: an SF Symbol before the title (12 pt), e.g. `touchid` on a button that asks for Touch ID.
-  public init(_ title: String, systemImage: String? = nil, style: Style, label: String? = nil, height: CGFloat = 28,
+  /// `systemImage`: an SF Symbol before the title (12 pt), e.g. `touchid` on a button that asks for Touch ID; `icon`: one of
+  /// Studio's instead. `hint`: the key that presses it, after the title.
+  public init(_ title: String, systemImage: String? = nil, icon: StudioIcons.Name? = nil, hint: String? = nil, style: Style, label: String? = nil, height: CGFloat = 28,
               cornerRadius: CGFloat = 8, glowing: Bool = false, turning: Bool = false, bright: Bool = false,
               action: @escaping () -> Void) {
     self.title = title
     self.systemImage = systemImage
+    self.icon = icon
+    self.hint = hint
     self.style = style
     self.label = label ?? title
     self.height = height
@@ -37,13 +43,11 @@ public struct GlanceButton: View {
 
   public var body: some View {
     Button(action: action) {
-      if let systemImage {
-        HStack(spacing: 6) {
-          Image(systemName: systemImage).font(.system(size: 12, weight: .regular)).accessibilityHidden(true)
-          Text(title)
-        }
-      } else {
+      HStack(spacing: 6) {
+        if let systemImage { Image(systemName: systemImage).font(.system(size: 12, weight: .regular)).accessibilityHidden(true) }
+        if let icon { NoticeGlyph(icon, size: 13) }
         Text(title)
+        if let hint { Text(hint).font(GlanceFont.mono(11)).opacity(0.7).accessibilityHidden(true) }
       }
     }
       .buttonStyle(Face(style: style, height: height, cornerRadius: cornerRadius, glowing: glowing, turning: turning,

@@ -272,6 +272,7 @@ final class ExplainerModel: ObservableObject {
         case .beat: break
         case .play(let index): if page.beats.indices.contains(index) { play(reply, page: page, from: index) }
         case .ask(let title): insertInComposer?(ExplainerBridge.askText(title: title))
+        case .reply(let question): insertInComposer?(ExplainerBridge.replyText(question: question))
         case .open(let path): if let file = ExplainerBridge.safeFile(path, root: cwd) { openFile?(file) }
         }
     }

@@ -151,7 +151,7 @@ private struct WritingLine: View {
             if let answer {
                 Text(answer).font(.studio(15.5, .medium)).foregroundStyle(StudioColors.ink).lineSpacing(5)
                     .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: 640, alignment: .leading)
+                    .frame(maxWidth: GlanceMarkdown.measure, alignment: .leading)
                     .transition(.opacity)
             }
         }

@@ -36,8 +36,8 @@ public struct MeetingEvent: Equatable, Sendable, Codable {
   }
 }
 
-/// Which meeting to nudge about, and when to look again: from the start until start + 10 min, unless it was joined,
-/// declined or closed.
+/// Which meetings get a card, and when to look again: from the start until start + 10 min, unless it was joined or
+/// declined.
 public enum MeetingAgenda {
   public static let cutoff: TimeInterval = 10 * 60
 
@@ -50,19 +50,15 @@ public enum MeetingAgenda {
   }
 
   public struct State: Equatable, Sendable {
-    /// Closed with ×: hidden, but the orb still shows the meeting and a click on it brings the card back.
-    public var closed: Set<String>
     /// Joined or declined.
     public var done: Set<String>
 
-    public init(closed: Set<String> = [], done: Set<String> = []) {
-      self.closed = closed
+    public init(done: Set<String> = []) {
       self.done = done
     }
   }
 
-  /// Meetings under way and inside their window, closed or not, soonest first: the orb shows `meeting` while there's
-  /// one.
+  /// Meetings under way and inside their window, soonest first.
   public static func pending(_ events: [MeetingEvent], now: Date, settings: Settings, state: State) -> [MeetingEvent] {
     events
       .filter { eligible($0, settings: settings, state: state) }
@@ -70,12 +66,7 @@ public enum MeetingAgenda {
       .sorted { ($0.start, $0.title) < ($1.start, $1.title) }
   }
 
-  /// The meeting whose card shows now: the soonest pending one that isn't closed.
-  public static func due(_ events: [MeetingEvent], now: Date, settings: Settings, state: State) -> MeetingEvent? {
-    pending(events, now: now, settings: settings, state: state).first { !state.closed.contains($0.id) }
-  }
-
-  /// The next moment `due` or `pending` can change: a meeting starting, a cutoff passing.
+  /// The next moment `pending` can change: a meeting starting, a cutoff passing.
   public static func nextWake(_ events: [MeetingEvent], now: Date, settings: Settings, state: State) -> Date? {
     events
       .filter { eligible($0, settings: settings, state: state) }

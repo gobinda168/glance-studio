@@ -31,7 +31,9 @@ public enum Resources {
   /// switching and seeking). In the app, scripts/build-terminal.sh copies them under Contents/Resources/explainer.
   public static func explainerScript(_ name: String) -> URL { root.appendingPathComponent("explainer/\(name).js") }
   /// Glance Humanize (an output style file): `glance setup` installs it, Studio's headless chats append its text.
-  public static var outputStyle: URL { root.appendingPathComponent("styles/humanize.md") }
+  public static var outputStyle: URL { style(.humanize) }
+  /// A response style's file, named after it.
+  static func style(_ style: ResponseStyle) -> URL { root.appendingPathComponent("styles/\(style.rawValue).md") }
   /// Glance Humanize without its front matter, read once.
   public static let humanizeBody: String =
     HumanizeStyle.body(of: (try? String(contentsOf: outputStyle, encoding: .utf8)) ?? "")

@@ -2,26 +2,23 @@ import Testing
 @testable import GlanceCore
 
 private let everyFeature: Set<Feature> = [.browser, .agents, .automations, .tools, .journal, .cloud, .notifications, .usage, .meetingNotes, .tickets,
-        .orbChannel, .needsYou, .secrets, .tabGroups, .summaries, .gsCode, .worktrees, .commandCenter, .explainerMode, .browserColumn]
+        .orbChannel, .needsYou, .secrets, .tabGroups, .summaries, .worktrees, .commandCenter, .explainerMode, .browserColumn, .tasks, .pet]
 
-private let everyGAFeature = everyFeature.subtracting([.gsCode, .worktrees, .commandCenter, .explainerMode, .browserColumn])
-
-@Test func everyFeatureButGSCodeAndWorktreesIsGA() {
-  #expect(Feature.allCases.filter { !$0.isGA } == [.gsCode, .worktrees, .commandCenter, .explainerMode, .browserColumn])
-  #expect(Feature.unreleased == [.gsCode, .worktrees, .commandCenter, .explainerMode, .browserColumn])
+@Test func everyFeatureIsGA() {
+  #expect(Set(Feature.allCases) == everyFeature)
+  #expect(Feature.unreleased.isEmpty)
 }
 
-@Test func aReleaseBuildHasEveryGAFeature() {
-  #expect(Feature.enabled(development: false, choices: [:]) == everyGAFeature)
-  // The Develop menu's choices don't switch off a GA feature, nor on one that isn't.
-  #expect(Feature.enabled(development: false, choices: [.browser: false, .tools: false, .gsCode: true])
-    == everyGAFeature)
+@Test func aReleaseBuildHasEveryFeature() {
+  #expect(Feature.enabled(development: false, choices: [:]) == everyFeature)
+  // The Develop menu's choices don't switch off a GA feature.
+  #expect(Feature.enabled(development: false, choices: [.browser: false, .tools: false]) == everyFeature)
 }
 
 @Test func aDevelopmentBuildHasEveryGAFeatureWhateverTheMenuSays() {
   #expect(Feature.enabled(development: true, choices: [:]) == everyFeature)
   #expect(Feature.enabled(development: true, choices: [.browser: false, .journal: false]) == everyFeature)
-  #expect(Feature.enabled(development: true, choices: [.agents: false, .tools: false, .gsCode: false]) == everyGAFeature.union([.worktrees, .commandCenter, .explainerMode, .browserColumn]))
+  #expect(Feature.enabled(development: true, choices: [.agents: false, .tools: false]) == everyFeature)
 }
 
 @Test func aGAFeatureIsOnInEveryBuildWhateverTheMenuSays() {
@@ -35,7 +32,7 @@ private let everyGAFeature = everyFeature.subtracting([.gsCode, .worktrees, .com
 @Test func everyFeatureHasATitle() {
   #expect(Feature.allCases.map(\.title)
     == ["Browser", "Agents", "Automations", "Tools", "Journal", "Glance Cloud", "Notifications", "Usage",
-        "Meeting Notes", "Tickets", "Orb Channel", "Claude Needs You", "Secrets", "Tab Groups", "Summaries", "GS Code", "Worktrees", "Command Center", "Explainer Mode", "Browser Column"])
+        "Meeting Notes", "Tickets", "Orb Channel", "Claude Needs You", "Secrets", "Tab Groups", "Summaries", "Worktrees", "Command Center", "Explainer Mode", "Browser Column", "Tasks Board", "Needs You Panel and Pet Orb"])
 }
 
 @Test func aSwitchSavedForChatsOrJiraAndConfluenceCountsForTheBrowser() {

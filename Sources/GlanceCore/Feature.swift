@@ -33,9 +33,6 @@ public enum Feature: String, CaseIterable, Sendable {
   /// Summaries: per-session transcript summaries and the Glance Humanize style (spec
   /// 2026-10-11-humanize-summaries-design.md).
   case summaries
-  /// GS Code: the VS Code editor kind and its download, beside Razor Code (spec 2026-10-06-vscode-editor-tab-design.md).
-  /// Off, every editor tab is Razor Code.
-  case gsCode
   /// Worktrees: every worktree with its Claude sessions and who made each uncommitted change (spec
   /// 2026-10-22-multi-session-worktrees-design.md).
   case worktrees
@@ -47,14 +44,19 @@ public enum Feature: String, CaseIterable, Sendable {
   /// Browser column: a browser beside a terminal tab's terminal or Hyperviz view, signed in through the Browser's
   /// store (spec 2026-11-24-browser-column-design.md).
   case browserColumn
+  /// Tasks: the Command board holds to-dos with their Claude sessions, not only sessions (spec
+  /// 2026-12-23-tasks-board-design.md). Needs Command Center.
+  case tasks
+  /// The Needs you panel, and the pet orb that opens it (the same spec, §3 and §4). Needs Tasks and Claude Needs You.
+  case pet
 
-  /// Generally available: in every build, and off the Develop menu. Move a feature to `true` when it's ready. All of
-  /// them went GA for the release build on 2026-10-10; a new unpolished feature starts at `false`.
+  /// Generally available: in every build, and off the Develop menu. All of them are since
+  /// 0.1.0-beta.19 (2026-12-24); a new unpolished feature starts at `false`.
   public var isGA: Bool {
     switch self {
     case .browser, .agents, .automations, .tools, .journal, .cloud, .notifications, .usage, .meetingNotes, .tickets,
-         .orbChannel, .needsYou, .secrets, .tabGroups, .summaries: true
-    case .gsCode, .worktrees, .commandCenter, .explainerMode, .browserColumn: false
+         .orbChannel, .needsYou, .secrets, .tabGroups, .summaries, .worktrees, .commandCenter, .explainerMode,
+         .browserColumn, .tasks, .pet: true
     }
   }
 
@@ -76,11 +78,12 @@ public enum Feature: String, CaseIterable, Sendable {
     case .secrets: "Secrets"
     case .tabGroups: "Tab Groups"
     case .summaries: "Summaries"
-    case .gsCode: "GS Code"
     case .worktrees: "Worktrees"
     case .commandCenter: "Command Center"
     case .explainerMode: "Explainer Mode"
     case .browserColumn: "Browser Column"
+    case .tasks: "Tasks Board"
+    case .pet: "Needs You Panel and Pet Orb"
     }
   }
 

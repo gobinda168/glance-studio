@@ -17,7 +17,7 @@ struct NewPullRequestTabView: View {
                 if tabSidebar.isOpen {
                     SidebarColumn()
                 }
-                HSplitView {
+                StudioColumns {
                     VStack(spacing: 0) {
                         NewPullRequestPage(controller: controller, entry: entry)
                         CreateBar(controller: controller, entry: entry)

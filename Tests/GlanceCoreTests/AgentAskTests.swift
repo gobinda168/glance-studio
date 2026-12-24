@@ -150,7 +150,7 @@ private let investigation = #"{"question": "Two ways to fix it. Which?", "why": 
     Issue.record("\(effects)")
     return
   }
-  #expect(text == #"steps[1].ask: choices should render to a JSON list of strings, got: "just one""#)
+  #expect(text == "steps[1].ask: choices should render to a JSON list of strings, got: just one")
 }
 
 @Test func cancelOrExpireWhileAsking() throws {

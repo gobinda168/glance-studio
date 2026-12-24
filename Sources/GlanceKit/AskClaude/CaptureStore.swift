@@ -18,25 +18,27 @@ public final class CaptureStore: ObservableObject {
   /// Studio: opens a note (nil: the notes) in the To-dos & Notes tab. Unset, there is nowhere to open it.
   public var onOpenNote: ((UUID?) -> Void)?
 
-  private static var folderURL: URL {
+  nonisolated static var folderURL: URL {
     FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
       .appendingPathComponent("Glance/Captures", isDirectory: true)
   }
-  private static var notesFolder: URL { folderURL.appendingPathComponent("Notes", isDirectory: true) }
-  private var todosURL: URL { Self.folderURL.appendingPathComponent("todos.json") }
-  private static var groupsURL: URL { folderURL.appendingPathComponent("groups.json") }
+  /// `folderURL`, or a test's own.
+  private let folder: URL
+  private var notesFolder: URL { folder.appendingPathComponent("Notes", isDirectory: true) }
+  private var todosURL: URL { folder.appendingPathComponent("todos.json") }
+  private var groupsURL: URL { folder.appendingPathComponent("groups.json") }
   private var pendingWrites: [UUID: DispatchWorkItem] = [:]
   private var pendingTodosWrite: DispatchWorkItem?
 
-  private init() {
-    let url = Self.folderURL.appendingPathComponent("todos.json")
-    todos = (try? Data(contentsOf: url)).flatMap { try? Self.decoder.decode([Captures.Todo].self, from: $0) } ?? []
-    groups = (try? Data(contentsOf: Self.groupsURL))
+  init(folder: URL = CaptureStore.folderURL) {
+    self.folder = folder
+    todos = (try? Data(contentsOf: folder.appendingPathComponent("todos.json"))).flatMap { try? Self.decoder.decode([Captures.Todo].self, from: $0) } ?? []
+    groups = (try? Data(contentsOf: folder.appendingPathComponent("groups.json")))
       .flatMap { try? Self.decoder.decode([Captures.TodoGroup].self, from: $0) } ?? []
     notes = []
     notes = loadNotes()
     // The first time: Work and Personal to start with.
-    if !FileManager.default.fileExists(atPath: Self.groupsURL.path) { try? saveGroups(Captures.TodoGroup.defaults()) }
+    if !FileManager.default.fileExists(atPath: groupsURL.path) { try? saveGroups(Captures.TodoGroup.defaults()) }
   }
 
   public var openCount: Int { todos.filter { !$0.done }.count }
@@ -117,8 +119,8 @@ public final class CaptureStore: ObservableObject {
   }
 
   private func saveGroups(_ next: [Captures.TodoGroup]) throws {
-    try FileManager.default.createDirectory(at: Self.folderURL, withIntermediateDirectories: true)
-    try Self.encoder.encode(next).write(to: Self.groupsURL, options: .atomic)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    try Self.encoder.encode(next).write(to: groupsURL, options: .atomic)
     groups = next
   }
 
@@ -153,7 +155,7 @@ public final class CaptureStore: ObservableObject {
   }
 
   private func writeTodos(_ list: [Captures.Todo]) throws {
-    try FileManager.default.createDirectory(at: Self.folderURL, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     try Self.encoder.encode(list).write(to: todosURL, options: .atomic)
   }
 
@@ -217,7 +219,7 @@ public final class CaptureStore: ObservableObject {
     pendingWrites[id]?.cancel()
     pendingWrites[id] = nil
     notes.removeAll { $0.id == id }
-    try? FileManager.default.removeItem(at: Self.url(of: id))
+    try? FileManager.default.removeItem(at: url(of: id))
   }
 
   /// Writes every note and the to-dos with edits still waiting (the app is quitting).
@@ -244,23 +246,23 @@ public final class CaptureStore: ObservableObject {
     try? note.markdown.write(to: url, atomically: true, encoding: .utf8)
   }
 
-  private static func url(of id: UUID) -> URL { notesFolder.appendingPathComponent("\(id.uuidString).json") }
+  private func url(of id: UUID) -> URL { notesFolder.appendingPathComponent("\(id.uuidString).json") }
 
   private func write(_ note: NoteDoc) throws {
-    try FileManager.default.createDirectory(at: Self.notesFolder, withIntermediateDirectories: true)
-    try Self.encoder.encode(note).write(to: Self.url(of: note.id), options: .atomic)
+    try FileManager.default.createDirectory(at: notesFolder, withIntermediateDirectories: true)
+    try Self.encoder.encode(note).write(to: url(of: note.id), options: .atomic)
   }
 
   /// The notes on disk, newest first. The first time, the old single Notes.md becomes one note per entry and is
   /// renamed so it isn't read again.
   private func loadNotes() -> [NoteDoc] {
     let fm = FileManager.default
-    let legacy = Self.folderURL.appendingPathComponent("Notes.md")
+    let legacy = folder.appendingPathComponent("Notes.md")
     if fm.fileExists(atPath: legacy.path), let text = try? String(contentsOf: legacy, encoding: .utf8) {
       for note in NoteDoc.imported(from: text) { try? write(note) }
-      try? fm.moveItem(at: legacy, to: Self.folderURL.appendingPathComponent("Notes (imported).md"))
+      try? fm.moveItem(at: legacy, to: folder.appendingPathComponent("Notes (imported).md"))
     }
-    let files = (try? fm.contentsOfDirectory(at: Self.notesFolder, includingPropertiesForKeys: nil)) ?? []
+    let files = (try? fm.contentsOfDirectory(at: notesFolder, includingPropertiesForKeys: nil)) ?? []
     return files.filter { $0.pathExtension == "json" }
       .compactMap { (try? Data(contentsOf: $0)).flatMap { try? Self.decoder.decode(NoteDoc.self, from: $0) } }
       .sorted { $0.created > $1.created }

@@ -179,8 +179,7 @@ final class TabSidebarModel: ObservableObject {
         guard let tab = window.windowController as? GlanceTabController else { return .terminal }
         switch tab.tabKind {
         case homeKind: return .home
-        case EditorKind.razor.rawValue, EditorKind.studio.rawValue: return .editor
-        case EditorStartTab.kind: return .editor
+        case RazorWindowController.kind, EditorStartTab.kind: return .editor
         // Browser tabs, dev servers included, are listed by the Browser side bar only.
         case BrowserTabController.kind: return .chat
         default: return .other
@@ -190,8 +189,7 @@ final class TabSidebarModel: ObservableObject {
     static func icon(for window: NSWindow) -> String {
         guard let tab = window.windowController as? GlanceTabController else { return "terminal" }
         switch tab.tabKind {
-        case EditorKind.razor.rawValue: return EditorKind.razor.symbol
-        case EditorKind.studio.rawValue: return EditorKind.studio.symbol
+        case RazorWindowController.kind: return "bolt.fill"
         case EditorStartTab.kind: return "chevron.left.forwardslash.chevron.right"
         case homeKind: return "house.fill"
         case PullRequestWindowController.kind: return "arrow.triangle.pull"
@@ -216,7 +214,7 @@ final class TabSidebarModel: ObservableObject {
         guard let tab = window.windowController as? GlanceTabController else { return .terminal }
         switch tab.tabKind {
         case homeKind: return .home
-        case EditorKind.razor.rawValue, EditorKind.studio.rawValue, EditorStartTab.kind: return .editor
+        case RazorWindowController.kind, EditorStartTab.kind: return .editor
         case PullRequestWindowController.kind: return .pullRequest
         case ReviewInboxWindowController.kind: return .chats
         case NewPullRequestWindowController.kind: return .pullRequest
@@ -527,6 +525,21 @@ final class TabSidebarModel: ObservableObject {
             // No terminal in this window (editor, Browser or Home tabs only): the new one joins its tabs rather than
             // opening a window of its own.
             Self.newTerminalTab(app.ghostty, joining: window)
+        }
+    }
+
+    /// A terminal tab in `cwd`, in the same window as `window`; `input` is typed into its shell once it starts
+    /// (Tickets' Work on this: `claude '…'` and a newline).
+    static func openTerminalTab(cwd: String, near window: NSWindow?, input: String? = nil) {
+        guard let app = NSApp.delegate as? AppDelegate else { return }
+        var config = Ghostty.SurfaceConfiguration()
+        config.workingDirectory = cwd
+        config.initialInput = input
+        let tabs = window?.tabGroup?.windows ?? [window].compactMap { $0 }
+        if let terminal = tabs.first(where: { $0.windowController is TerminalController }) {
+            _ = TerminalController.newTab(app.ghostty, from: terminal, withBaseConfig: config)
+        } else {
+            newTerminalTab(app.ghostty, joining: window, withBaseConfig: config)
         }
     }
 

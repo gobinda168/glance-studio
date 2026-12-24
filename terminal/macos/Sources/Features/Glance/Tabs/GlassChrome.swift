@@ -234,54 +234,116 @@ private struct PressButton: View {
 
 // MARK: - Lights
 
-/// Fades `content` between `low` and 1 and back every `period` seconds: a slow breathing light. The loop is a Core
-/// Animation on the content's own layer, so it runs in the render server and the app never redraws the view per frame
-/// (a 30 fps timeline kept the main thread busy for every light). It holds still at the middle under Reduce Motion,
-/// when not `running`, and while its window is off screen (a background tab, covered, minimised), so a light nobody can
-/// see costs nothing. Give it a frame: it fills what it is offered.
-struct Breathing<Content: View>: View {
+/// A movement that repeats on a view's own layer.
+enum LayerLoop: Equatable {
+    /// Down to `low` and back.
+    case fade(low: Double)
+    case turn
+    /// Grows to `scale` while it fades out, then starts over.
+    case ripple(to: CGFloat)
+    /// Sideways and back.
+    case slide(by: CGFloat)
+
+    /// How it looks while it holds still.
+    var restingOpacity: Float {
+        if case .fade(let low) = self { Float((1 + low) / 2) } else { 1 }
+    }
+
+    /// One round of it takes `period` seconds. `center` is the view's middle, from the point its layer turns around;
+    /// `flipped` is whether y grows down where the view is, which decides the way a turn goes.
+    func animation(period: Double, center: CGPoint, flipped: Bool) -> CAAnimation {
+        func aroundCenter(_ transform: CATransform3D) -> CATransform3D {
+            CATransform3DTranslate(CATransform3DConcat(transform, CATransform3DMakeTranslation(center.x, center.y, 0)), -center.x, -center.y, 0)
+        }
+        func thereAndBack(_ key: String, from: Double, to: Double) -> CAAnimation {
+            let move = CABasicAnimation(keyPath: key)
+            move.fromValue = from
+            move.toValue = to
+            move.duration = period / 2
+            move.autoreverses = true
+            move.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            return move
+        }
+        let loop: CAAnimation
+        switch self {
+        case .fade(let low):
+            loop = thereAndBack("opacity", from: 1, to: low)
+        case .slide(let distance):
+            loop = thereAndBack("transform.translation.x", from: 0, to: distance)
+        case .turn:
+            // Clockwise. In small steps: between two transforms the middle moves in a straight line, not around.
+            let turn = CAKeyframeAnimation(keyPath: "transform"), step: CGFloat = flipped ? .pi / 18 : -.pi / 18
+            turn.values = (0...36).map { aroundCenter(CATransform3DMakeRotation(CGFloat($0) * step, 0, 0, 1)) }
+            turn.duration = period
+            loop = turn
+        case .ripple(let scale):
+            let grow = CABasicAnimation(keyPath: "transform"), fade = CABasicAnimation(keyPath: "opacity"), both = CAAnimationGroup()
+            grow.fromValue = CATransform3DIdentity
+            grow.toValue = aroundCenter(CATransform3DMakeScale(scale, scale, 1))
+            fade.fromValue = 1
+            fade.toValue = 0
+            both.animations = [grow, fade]
+            both.duration = period
+            both.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            loop = both
+        }
+        loop.repeatCount = .infinity
+        return loop
+    }
+}
+
+/// Repeats `loop` on `content` every `period` seconds: a breathing light, a spinner. It is a Core Animation on the
+/// content's own layer, so it runs in the render server and the app never redraws the view per frame. Never use
+/// `repeatForever` or a 30 fps timeline for a light instead: SwiftUI then redraws the whole window for every frame, however
+/// small the light. It holds still under Reduce Motion, when not `running`, and while its window is off screen (a
+/// background tab, covered, minimised), so a light nobody can see costs nothing. Give it a frame: it fills what it is
+/// offered. It lets clicks through.
+struct Looping<Content: View>: View {
+    let loop: LayerLoop
     var period: Double
     var running = true
-    var low = 0.4
     @ViewBuilder var content: () -> Content
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var onScreen = true
 
     var body: some View {
-        BreathingLayer(period: period, low: low, live: running && onScreen && !reduceMotion, content: content())
+        LoopingLayer(loop: loop, period: period, live: running && onScreen && !reduceMotion, content: content())
             .background(OnScreenReader { onScreen = $0 })
     }
 }
 
-private struct BreathingLayer<Content: View>: NSViewRepresentable {
+private struct LoopingLayer<Content: View>: NSViewRepresentable {
+    let loop: LayerLoop
     let period: Double
-    let low: Double
     let live: Bool
     let content: Content
 
     func makeNSView(context: Context) -> Host<Content> {
-        Host(rootView: content)
+        let host = Host(rootView: content)
+        host.safeAreaRegions = [] // under a title bar it would move its content down
+        return host
     }
 
     func updateNSView(_ host: Host<Content>, context: Context) {
         host.rootView = content
-        host.set(period: period, low: low, live: live)
+        host.set(loop, period: period, live: live)
     }
 
     /// The hosting view that owns the animation. A layer loses its animations when the view leaves its window or its
     /// layer is rebuilt, so the loop is added again whenever the view lands in a window.
     final class Host<Root: View>: NSHostingView<Root> {
+        private var loop = LayerLoop.fade(low: 1)
         private var period = 1.0
-        private var low = 0.4
         private var live = false
-        private static var key: String { "breathing" }
+        private static var key: String { "loop" }
 
         override var isOpaque: Bool { false }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-        func set(period: Double, low: Double, live: Bool) {
-            guard period != self.period || low != self.low || live != self.live else { return }
+        func set(_ loop: LayerLoop, period: Double, live: Bool) {
+            guard loop != self.loop || period != self.period || live != self.live else { return }
+            self.loop = loop
             self.period = period
-            self.low = low
             self.live = live
             apply()
         }
@@ -291,23 +353,23 @@ private struct BreathingLayer<Content: View>: NSViewRepresentable {
             apply()
         }
 
+        override func setFrameSize(_ size: NSSize) {
+            let old = frame.size
+            super.setFrameSize(size)
+            if size != old { apply() }
+        }
+
         private func apply() {
             wantsLayer = true
             guard let layer else { return }
             layer.removeAnimation(forKey: Self.key)
             guard live, window != nil else {
-                layer.opacity = Float((1 + low) / 2)
+                layer.opacity = loop.restingOpacity
                 return
             }
             layer.opacity = 1
-            let fade = CABasicAnimation(keyPath: "opacity")
-            fade.fromValue = 1
-            fade.toValue = low
-            fade.duration = period / 2
-            fade.autoreverses = true
-            fade.repeatCount = .infinity
-            fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            layer.add(fade, forKey: Self.key)
+            let center = CGPoint(x: (0.5 - layer.anchorPoint.x) * bounds.width, y: (0.5 - layer.anchorPoint.y) * bounds.height)
+            layer.add(loop.animation(period: period, center: center, flipped: superview?.isFlipped ?? false), forKey: Self.key)
         }
     }
 }
@@ -385,6 +447,8 @@ struct OnScreenReader: NSViewRepresentable {
     final class ReaderView: NSView {
         var onChange: ((Bool) -> Void)?
         private var token: NSObjectProtocol?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()

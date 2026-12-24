@@ -42,7 +42,7 @@ public enum NudgeRules {
   public static let staleAfter: TimeInterval = 600
 
   public static func shouldNudge(_ notice: Notice, prefs: NotificationPrefs, now: Date, inMeeting: Bool) -> Bool {
-    // The meeting pill and Tickets' own card are the nudges for these.
+    // These have a card of their own already.
     guard notice.kind != .meetingStarting, notice.kind != .ticketsMorning, notice.kind != .ticketsCheckIn,
           !prefs.doNotDisturb, !(prefs.quietInMeetings && inMeeting),
           now.timeIntervalSince(notice.date) <= staleAfter, notice.state != .done else { return false }

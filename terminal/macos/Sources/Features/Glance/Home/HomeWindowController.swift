@@ -79,7 +79,7 @@ final class HomeWindowController: NSWindowController, NSWindowDelegate, GlanceTa
             version: AppVersion.current.version ?? "dev",
             greetingName: HomeState.greetingName(fullName: NSFullUserName()),
             showAtLaunch: Prefs.showHomeAtLaunch,
-            editorName: EditorTabs.preferredKind.name,
+            editorName: "Razor Code",
             paneOpen: glancePaneOpen,
             folder: nil,
             claude: HomeTabs.claudeStatus(near: window),

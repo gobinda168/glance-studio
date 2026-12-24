@@ -84,6 +84,14 @@ public struct PlanUsage: Equatable, Sendable {
     return "updated \(seconds / 86400)d ago"
   }
 
+  /// What the top bar shows: the 5-hour window, and the week's once it's high or when it's the only one.
+  public var barWindows: [(label: String, window: Window)] {
+    var shown: [(label: String, window: Window)] = []
+    if let fiveHour { shown.append(("5h", fiveHour)) }
+    if let sevenDay, fiveHour == nil || sevenDay.severity != .normal { shown.append(("week", sevenDay)) }
+    return shown
+  }
+
   /// The top bar's tooltip: one line per present window, then the age.
   public func hoverText(now: Date, updated: Date) -> String {
     var lines: [String] = []

@@ -38,6 +38,8 @@ public enum ToolKind: Equatable, Sendable {
   case bash(command: String, summary: String?)
   case task(summary: String)
   case web(String)
+  /// A step in a browser (the column's, or Claude's own): what it did ("clicked") and on what.
+  case browser(did: String, detail: String)
   case other(detail: String)
 }
 

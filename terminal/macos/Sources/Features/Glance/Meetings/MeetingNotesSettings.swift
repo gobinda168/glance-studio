@@ -27,7 +27,7 @@ struct MeetingNotesSettings: View {
                 SettingsSwitch(label: "Join & Record", isOn: Binding(get: { model.offer }, set: { model.setOffer($0) }))
             }
             SettingsRow(id: "meetings.notesCalls", name: "Offer to record calls",
-                        detail: "When Zoom, Teams, Slack, FaceTime or a browser starts using the mic, a pill offers "
+                        detail: "When Zoom, Teams, Slack, FaceTime or a browser starts using the mic, a card offers "
                             + "Record. Glance only checks which apps use the mic, never what they hear.") {
                 SettingsSwitch(label: "Offer to record calls",
                                isOn: Binding(get: { model.offerCalls }, set: { model.setOfferCalls($0) }))

@@ -33,10 +33,3 @@ import Testing
   #expect(WorkingChanges.lineCount(Data()) == 0)
   #expect(WorkingChanges.lineCount(Data([0x61, 0x00, 0x0A])) == nil) // binary
 }
-
-@Test func theSummaryReadsAsASentence() {
-  #expect(WorkingChanges.Summary(files: 25, additions: 282, deletions: 385).sentence(folder: "glance")
-    == "25 files uncommitted in glance: 282 lines added, 385 removed")
-  #expect(WorkingChanges.Summary(files: 1, additions: 1, deletions: 0).sentence(folder: "x")
-    == "1 file uncommitted in x: 1 line added, 0 removed")
-}

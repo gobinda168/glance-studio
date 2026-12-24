@@ -188,6 +188,22 @@ struct PromptDetailView: View {
         switch detail {
         case .change(let change):
             ChangeView(change: change, cap: cap, showAll: $showAll).padding(.top, top)
+        case .dialog(let lines) where lines.contains(where: { PromptDetail.mark($0) != .context }):
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                    let mark = PromptDetail.mark(line)
+                    Text(line)
+                        .font(.studioMono(12)).foregroundStyle(mark == .context ? StudioColors.body : StudioColors.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 10).padding(.vertical, 1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(mark == .added ? StudioColors.okFill : mark == .removed ? StudioColors.dangerFill : .clear)
+                }
+            }
+            .textSelection(.enabled)
+            .padding(.vertical, 7)
+            .background(RoundedRectangle(cornerRadius: 8).fill(StudioColors.chip))
+            .padding(.top, top)
         case .dialog(let lines):
             Text(lines.joined(separator: "\n"))
                 .font(.studioMono(12)).foregroundStyle(StudioColors.body)
@@ -230,7 +246,8 @@ private struct ChangeView: View {
                             .foregroundStyle(line.mark == .added ? StudioColors.ok
                                              : line.mark == .removed ? StudioColors.danger : StudioColors.muted)
                         Text(line.text.isEmpty ? " " : line.text).foregroundStyle(StudioColors.ink)
-                            .lineLimit(1).truncationMode(.tail)
+                            // Whole: Yes approves the end of a long line too.
+                            .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)
                     }
                     .font(.studioMono(12))

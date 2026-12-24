@@ -33,7 +33,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 h2 { font: 600 17px/1.35 var(--sans); letter-spacing: -.008em; color: var(--ink); flex: 1; text-wrap: balance; }
 .listen, .ask { flex: none; font-size: 12.5px; font-weight: 500; color: var(--mu); padding: 2px 8px; border-radius: 6px; transition: background .16s, color .16s; }
 .listen:hover, .ask:hover { background: var(--hover); color: var(--ink); }
-.say { margin-top: 6px; max-width: 62ch; text-wrap: pretty; }
+.say { margin-top: 6px; max-width: 74ch; text-wrap: pretty; }
 .now .say span { color: var(--mu); transition: color .16s; }
 .now .say span.on { color: var(--ink); }
 .foot { margin-top: 10px; margin-left: -8px; }
@@ -94,6 +94,11 @@ button.node[aria-expanded="true"] { box-shadow: inset 0 0 0 1.5px var(--coral); 
 .check { width: 100%; display: flex; align-items: center; gap: 11px; }
 .check .t { flex: 1; min-width: 0; }
 .check .m { flex: none; }
+/* The decision a page asks for answers from the page: Glance adds Answer to it. */
+.check.open[data-reply] { cursor: pointer; transition: background .16s; }
+.check.open[data-reply]:hover { background: var(--chip-hover); }
+.check .reply { flex: none; font-size: 12.5px; font-weight: 500; color: var(--coral-ink); padding: 2px 8px; border-radius: 6px; }
+.check.open[data-reply]:hover .reply { background: var(--coral-fill); }
 
 @media (max-width: 520px) {
   .flow { flex-direction: column; } .wire, .gapx { display: none; } .notes { display: none; }

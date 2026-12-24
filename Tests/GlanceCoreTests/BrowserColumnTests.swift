@@ -2,8 +2,8 @@ import Foundation
 import Testing
 @testable import GlanceCore
 
-@Test func theColumnIsOffForRelease() {
-  #expect(Feature.browserColumn.isGA == false)
+@Test func theColumnIsInEveryBuild() {
+  #expect(Feature.browserColumn.isGA)
   #expect(Feature.browserColumn.title == "Browser Column")
 }
 
@@ -96,4 +96,20 @@ import Testing
   let decoded = try JSONDecoder().decode(BrowserColumnSaved.self, from: Data(odd.utf8))
   #expect(decoded.restoredURLs.map { $0?.absoluteString } == [nil, "https://b.dev"])
   #expect(decoded.restoredSelection == 0)
+}
+
+@Test func eachTerminalGetsItsOwnBrowserBack() throws {
+  let a = try #require(BrowserColumnSaved.make(open: true, width: nil, urls: [URL(string: "https://a.dev")], selected: 0))
+  let b = try #require(BrowserColumnSaved.make(open: false, width: nil, urls: [URL(string: "https://b.dev")], selected: 0))
+  #expect(BrowserColumnSaved.byTerminal(["1": a, "2": b], shared: nil, focused: "2", terminals: ["1", "2"]) == ["1": a, "2": b])
+}
+
+@Test func aBrowserSharedByTheWindowGoesToTheFocusedTerminal() throws {
+  let old = try #require(BrowserColumnSaved.make(open: true, width: nil, urls: [nil], selected: 0))
+  let place = { BrowserColumnSaved.byTerminal(nil, shared: old, focused: $0, terminals: $1) }
+  #expect(place("2", ["1", "2"]) == ["2": old])
+  #expect(place("gone", ["1", "2"]) == ["1": old])
+  #expect(place(nil, []) == [:])
+  // Saved since: nothing open in any terminal is not a reason to bring the old one back.
+  #expect(BrowserColumnSaved.byTerminal([:], shared: old, focused: "1", terminals: ["1"]) == [:])
 }

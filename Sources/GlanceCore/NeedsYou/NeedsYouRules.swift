@@ -86,10 +86,10 @@ public enum PromptDetails: Equatable, Sendable {
 /// Which mode every orb shows: fn held first, then a Claude prompt, then a meeting / notification / Tickets card,
 /// then the orb channel's status, then the panel's.
 public enum OrbModes {
-  public static func pick(panel: String, channel: String?, attention: Bool, prompt: Bool) -> String {
+  public static func pick(panel: String, channel: String?, cards: String?, prompt: Bool) -> String {
     if channel == "listening" { return "listening" }
+    if cards == "meeting" { return "meeting" }
     if prompt { return "waiting" }
-    if attention { return "meeting" }
-    return channel ?? panel
+    return cards ?? channel ?? panel
   }
 }

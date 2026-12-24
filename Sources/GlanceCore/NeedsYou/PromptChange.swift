@@ -37,11 +37,12 @@ public enum PromptDetail: Equatable, Sendable {
   case dialog([String])
   case none
 
-  /// The Glance view's: the diff once it is known to be this session's and the one on screen, for its "Show all", else the
+  /// The Glance view's: the dialog's own lines when they are all there. A longer one is cut on the screen, so its diff is
+  /// drawn, for "Show all", once it is known to be this session's and to end as the dialog does; else what is left of the
   /// dialog. `session`: the one the split runs, nil when that isn't known.
   public static func of(_ prompt: PendingPrompt, session: String?) -> PromptDetail {
-    if let change = PromptChange(call: prompt.call), let session, belongs(prompt, to: session),
-      callIsOnScreen(prompt.call, prompt.screen) { return .change(change) }
+    if !prompt.screen.detailIsWhole, let change = PromptChange(call: prompt.call), let session, belongs(prompt, to: session),
+      callIsOnScreen(prompt.call, prompt.screen), endsAs(change, prompt) { return .change(change) }
     return onScreen(prompt)
   }
 
@@ -49,6 +50,13 @@ public enum PromptDetail: Equatable, Sendable {
   /// `BoardPromptGuard.offersAnswers` already wants them whole.
   public static func onScreen(_ prompt: PendingPrompt) -> PromptDetail {
     prompt.screen.detail.isEmpty ? .none : .dialog(prompt.screen.detail)
+  }
+
+  /// How a diff's line in the dialog is coloured ("12 +let x"). Colour only: every line is drawn as it is.
+  public static func mark(_ line: String) -> DiffLine.Mark {
+    guard let sign = line.drop(while: \.isNumber).dropFirst().first, line.first?.isNumber == true,
+      line.drop(while: \.isNumber).first == " " else { return .context }
+    return sign == "+" ? .added : sign == "-" ? .removed : .context
   }
 
   /// `of` falls back to a dialog cut to its last lines: the card must say it is only the end of something longer.
@@ -88,6 +96,30 @@ public enum PromptDetail: Equatable, Sendable {
     default:
       return true
     }
+  }
+
+  /// Every row the cut dialog still shows as changed is the end of the change, in order. With two calls in one message the
+  /// book can hold the other one, and its diff would leave out a line Yes approves.
+  private static func endsAs(_ change: PromptChange, _ prompt: PendingPrompt) -> Bool {
+    // A new file's rows have a number and no sign.
+    let isNew = prompt.call.name == "Write"
+    var rows: [(mark: DiffLine.Mark, text: String)] = []
+    for line in prompt.screen.detail {
+      let number = line.prefix(while: \.isNumber), mark = mark(line)
+      if mark != .context {
+        rows.append((mark, String(line.dropFirst(number.count + 2))))
+      } else if !number.isEmpty, line.dropFirst(number.count).first.map({ $0 == " " }) ?? true {
+        rows.append((isNew ? .added : .context, String(line.dropFirst(number.count + 1))))
+      } else if !rows.isEmpty {
+        // The rest of a row the screen wrapped.
+        rows[rows.count - 1].text += line
+      }
+    }
+    func changed(_ rows: [(mark: DiffLine.Mark, text: String)]) -> [String] {
+      rows.filter { $0.mark != .context }.map { ($0.mark == .added ? "+" : "-") + squeezed($0.text) }.filter { $0.count > 1 }
+    }
+    let shown = changed(rows)
+    return !shown.isEmpty && changed(change.lines.map { ($0.mark, $0.text) }).suffix(shown.count) == shown[...]
   }
 
   /// The screen keeps only the dialog's last lines, so the end of the change is all that can be there: its last lines, in
