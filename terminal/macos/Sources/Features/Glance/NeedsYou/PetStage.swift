@@ -102,7 +102,7 @@ final class PetStage: NSView {
     private static var isStill: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
     private func pace() {
-        let isQuick = model.act != nil || model.isAnswering || model.change != nil || model.stance != nil, rate: Float = isQuick ? 60 : 30
+        let isQuick = model.act != nil || model.isAnswering || model.change != nil || model.stance != nil || model.habit?.habit == .hover, rate: Float = isQuick ? 60 : 30
         guard let link else { return }
         // Every tick comes by here, and setting either costs something even when it stays the same.
         if link.preferredFrameRateRange.maximum != rate { link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: rate, preferred: rate) }
@@ -139,7 +139,9 @@ final class PetStage: NSView {
             return picture
         }
         let shows = model.act != nil || model.feeling != nil || model.change != nil
-        let dragon = ease.pose(now.face, gear: gear, stance: picture.stance, act: picture.act, gaze: model.gaze, facing: model.facing, mouth: now.lips.map { Double($0.height) },
+        let dragon = ease.pose(now.face, gear: gear, stance: picture.stance, act: picture.act,
+                               habit: still || model.stance != nil ? nil : model.habit.map { ($0.habit, $0.part(at: date)) },
+                               gaze: model.gaze, facing: model.facing, mouth: now.lips.map { Double($0.height) },
                                beats: model.stance != nil, jumps: !moves, at: still ? 0.6 : time - Self.start)
         if gear.fires { model.mouth = PetDragonRig(dragon, stance: picture.stance, trick: nil).mouth }
         picture.dragon = dragon

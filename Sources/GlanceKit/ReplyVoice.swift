@@ -14,12 +14,17 @@ public enum SessionVoices {
   }
 
   public static func stopAll() {
+    SoundPlayer.shared.pause()
     ReplyVoice.shared.stop()
     ExplainerVoicePlayer.shared.stop()
   }
 
-  /// ⌥.: false when neither voice is active, so the key goes on to the pane's narration.
+  /// ⌥.: false when none of them is active, so the key goes on to the pane's narration.
   public static func playPause() -> Bool {
+    if let path = SoundPlayer.shared.path, SoundPlayer.shared.isPlaying {
+      SoundPlayer.shared.toggle(path)
+      return true
+    }
     if ExplainerVoicePlayer.shared.current != nil {
       ExplainerVoicePlayer.shared.playPause()
       return true
@@ -34,6 +39,10 @@ public enum SessionVoices {
   /// Holding fn to dictate: a voice that is playing waits, and picks up after.
   public static func dictationHold(_ holding: Bool) {
     if holding {
+      if let path = SoundPlayer.shared.path, SoundPlayer.shared.isPlaying {
+        SoundPlayer.shared.pause()
+        heldSound = path
+      }
       if ReplyVoice.shared.speaking != nil, !ReplyVoice.shared.isPaused {
         ReplyVoice.shared.playPause()
         heldReply = true
@@ -43,6 +52,8 @@ public enum SessionVoices {
         heldPage = true
       }
     } else {
+      if let heldSound, !SoundPlayer.shared.isPlaying { SoundPlayer.shared.toggle(heldSound) }
+      heldSound = nil
       if heldReply, ReplyVoice.shared.isPaused { ReplyVoice.shared.playPause() }
       if heldPage, !ExplainerVoicePlayer.shared.isPlaying { ExplainerVoicePlayer.shared.playPause() }
       heldReply = false
@@ -50,6 +61,7 @@ public enum SessionVoices {
     }
   }
 
+  private static var heldSound: String?
   private static var heldReply = false
   private static var heldPage = false
 }
@@ -63,26 +75,34 @@ public final class ReplyVoice: ObservableObject {
   /// The reply being read, paused or not.
   @Published public private(set) var speaking: String?
   @Published public private(set) var isPaused = false
+  /// The part of the reply (`ReplyPart`) that is heard now.
+  @Published public private(set) var part: Int?
 
   private let narrator = Narrator()
   private let cache = AudioCache(limit: 8 << 20)
 
   private init() {
+    narrator.onSegmentStart = { [weak self] segment, _ in self?.part = segment.block }
     narrator.onFinish = { [weak self] in
       self?.speaking = nil
       self?.isPaused = false
+      self?.part = nil
     }
   }
 
-  /// Listen: starts this reply, or stops it when it is the one being read.
+  /// The voice Listen speaks with is Glance's own.
+  public static var isGlanceVoice: Bool { Prefs.narrationVoice == .kokoro }
+
+  /// Listen: starts this reply; pauses it, and goes on with it, when it is the one being read.
   public func toggle(id: String, markdown: String) {
-    if speaking == id { stop() } else { read(id: id, markdown: markdown, kokoroOnly: false) }
+    if speaking == id { playPause() } else { read(id: id, markdown: markdown, kokoroOnly: false) }
   }
 
   public func read(id: String, markdown: String, kokoroOnly: Bool) {
     let segments = Self.segments(markdown)
     guard !segments.isEmpty else { return }
     SessionVoices.silenceOthers?()
+    SoundPlayer.shared.pause()
     ExplainerVoicePlayer.shared.stop()
     narrator.stop()
     if kokoroOnly {
@@ -95,11 +115,13 @@ public final class ReplyVoice: ObservableObject {
     narrator.rate = Float(Prefs.panel.speed)
     speaking = id
     isPaused = false
+    part = nil
     narrator.speak(segments)
   }
 
   public func playPause() {
     guard speaking != nil else { return }
+    if isPaused { SoundPlayer.shared.pause() }
     narrator.togglePause()
     isPaused = narrator.isPaused
   }
@@ -109,12 +131,13 @@ public final class ReplyVoice: ObservableObject {
     narrator.stop()
     speaking = nil
     isPaused = false
+    part = nil
   }
 
-  /// What's said: the prose and lists, not code, diagrams or tables.
+  /// What's said: the prose, the lists and the files' names; not code, diagrams or tables. `block` is the part's place.
   static func segments(_ markdown: String) -> [Segment] {
-    Blocks.split(MarkdownComments.strip(markdown)).enumerated().compactMap { index, block in
-      Speech.text(for: block).map { Segment(block: index, text: $0) }
+    ReplyPart.split(MarkdownComments.strip(markdown)).enumerated().compactMap { index, part in
+      part.spoken.map { Segment(block: index, text: $0) }
     }
   }
 }

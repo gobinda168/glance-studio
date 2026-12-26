@@ -22,6 +22,13 @@ public enum Prefs {
     set { defaults.set(newValue, forKey: "formatOnSave") }
   }
 
+  /// Memory: Glance keeps what the user and their agents write, and every agent can search it. Off until the user turns
+  /// it on.
+  public static var memoryOn: Bool {
+    get { defaults.bool(forKey: "memoryOn") }
+    set { defaults.set(newValue, forKey: "memoryOn") }
+  }
+
   /// The terminal suggestions' switches (Settings → Suggestions): all on until switched off.
   public static var suggestions: SuggestionSettings {
     get {

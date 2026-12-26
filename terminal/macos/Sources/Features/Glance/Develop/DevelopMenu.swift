@@ -19,6 +19,12 @@ final class DevelopMenu: NSObject, NSMenuItemValidation {
             menu.addItem(item)
         }
         menu.addItem(.separator())
+        menu.addItem(.sectionHeader(title: "Memory"))
+        let memory = NSMenuItem(title: "Share My Sessions Between My Agents", action: #selector(toggleMemory), keyEquivalent: "")
+        memory.target = self
+        memory.toolTip = "Any agent with Glance's tools can search them, and what it finds goes to that agent's company."
+        menu.addItem(memory)
+        menu.addItem(.separator())
         menu.addItem(.sectionHeader(title: "Notifications"))
         let test = NSMenuItem(title: "Show a Test Notification", action: #selector(showTestNotice), keyEquivalent: "")
         test.target = self
@@ -53,6 +59,12 @@ final class DevelopMenu: NSObject, NSMenuItemValidation {
     @objc private func toggle(_ item: NSMenuItem) {
         guard let feature = feature(of: item) else { return }
         StudioFeatures.shared.set(feature, on: !StudioFeatures.shared.isOn(feature))
+    }
+
+    /// Memory's switch, until Settings has its page.
+    @objc private func toggleMemory() {
+        Prefs.memoryOn.toggle()
+        MemoryService.shared.sync(feature: StudioFeatures.shared.isOn(.memory))
     }
 
     /// A made-up Slack message as a card, and in the inbox (Notifications on only).
@@ -95,6 +107,10 @@ final class DevelopMenu: NSObject, NSMenuItemValidation {
             return StudioFeatures.shared.isOn(.tickets)
         }
         if item.action == #selector(copyScreen) { return Self.focusedSplit != nil }
+        if item.action == #selector(toggleMemory) {
+            item.state = Prefs.memoryOn ? .on : .off
+            return StudioFeatures.shared.isOn(.memory)
+        }
         if let feature = feature(of: item) { item.state = StudioFeatures.shared.isOn(feature) ? .on : .off }
         if let name = cloud(of: item) { item.state = CloudAccount.shared.environment.name == name ? .on : .off }
         return true

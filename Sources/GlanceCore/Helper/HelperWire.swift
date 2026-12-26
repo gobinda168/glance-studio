@@ -12,6 +12,9 @@ public enum HelperWire {
     case usageScan
     /// Collect Journal days: `id` ties the answer to the request, `json` is the request (one line).
     case journalCollect(id: Int, json: String)
+    /// Start collecting the sessions into the memory (every 2 minutes, and now).
+    case memoryStart
+    case memoryStop
   }
 
   public enum Event: Equatable, Sendable {
@@ -30,6 +33,8 @@ public enum HelperWire {
     case .usageStop: "usage.stop"
     case .usageScan: "usage.scan"
     case .journalCollect(let id, let json): "journal.collect \(id) \(json)"
+    case .memoryStart: "memory.start"
+    case .memoryStop: "memory.stop"
     }
   }
 
@@ -43,6 +48,8 @@ public enum HelperWire {
     case "usage.start": .usageStart
     case "usage.stop": .usageStop
     case "usage.scan": .usageScan
+    case "memory.start": .memoryStart
+    case "memory.stop": .memoryStop
     default: nil
     }
   }

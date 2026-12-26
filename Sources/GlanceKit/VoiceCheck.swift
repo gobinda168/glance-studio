@@ -14,7 +14,7 @@ public enum VoiceCheckCommand {
       print("usage: glance voice-check <\((ProviderID.allCases.map(\.rawValue) + ["kokoro"]).joined(separator: "|"))> [text]")
       return 2
     }
-    guard let key = SpeechProviders.key(for: id) else {
+    guard let key = SpeechProviders.key(for: id, asking: true) else {
       print("No \(id.displayName) key saved. Add it in Glance Settings.")
       return 1
     }

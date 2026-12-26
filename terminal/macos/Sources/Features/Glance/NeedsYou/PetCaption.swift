@@ -66,7 +66,7 @@ final class PetCaption {
     /// Its height is known before it shows: it scrolls when long.
     private func detail(_ markdown: String?) -> (markdown: String, height: CGFloat)? {
         guard let markdown else { return nil }
-        let view = GlanceMarkdown(markdown: markdown, size: 12.5, lineSpacing: 4) { _ in }.frame(width: PetCaptionView.width)
+        let view = GlanceMarkdown(markdown: markdown, size: 12.5, lineSpacing: 4, open: nil).frame(width: PetCaptionView.width)
         return (markdown, min(Self.size(of: view).height, 260))
     }
 }

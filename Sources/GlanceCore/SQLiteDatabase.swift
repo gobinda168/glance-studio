@@ -4,9 +4,12 @@ import SQLite3
 /// Why a SQLite call failed, in words.
 public struct SQLiteFailure: Error, CustomStringConvertible, Sendable {
   public let description: String
+  /// Another process held the file for longer than the wait: it's busy, not damaged.
+  public let isBusy: Bool
 
-  public init(description: String) {
+  public init(description: String, isBusy: Bool = false) {
     self.description = description
+    self.isBusy = isBusy
   }
 }
 
@@ -98,9 +101,10 @@ final class SQLiteDatabase {
     }
   }
 
-  /// `body` in one transaction: committed when it returns, rolled back when it throws.
-  func transaction<T>(_ body: () throws -> T) throws -> T {
-    try exec("BEGIN")
+  /// `body` in one transaction: committed when it returns, rolled back when it throws. `immediate` takes the write lock
+  /// at once, waiting for another process to finish: two processes that read and then write need it.
+  func transaction<T>(immediate: Bool = false, _ body: () throws -> T) throws -> T {
+    try exec(immediate ? "BEGIN IMMEDIATE" : "BEGIN")
     do {
       let result = try body()
       try exec("COMMIT")
@@ -112,7 +116,31 @@ final class SQLiteDatabase {
   }
 
   private func failure(_ step: String) -> SQLiteFailure {
-    SQLiteFailure(description: "\(name.prefix(1).uppercased() + name.dropFirst()) \(step) failed: "
-      + String(cString: sqlite3_errmsg(db)))
+    let code = sqlite3_errcode(db)
+    return SQLiteFailure(description: "\(name.prefix(1).uppercased() + name.dropFirst()) \(step) failed: "
+      + String(cString: sqlite3_errmsg(db)), isBusy: code == SQLITE_BUSY || code == SQLITE_LOCKED)
+  }
+
+  /// A store opened with `make`. A file SQLite can't read, or that fails the store's check, is renamed
+  /// `<name>-damaged-<seconds>.sqlite` beside it and a fresh one starts; `movedAside` says where it went. A busy file,
+  /// or one a newer Glance wrote (`Newer`), is left alone.
+  static func openOrReplace<Store, Newer: Error>(_ url: URL, unless newer: Newer.Type, now: Date,
+                                                 make: (URL) throws -> Store) throws -> (store: Store, movedAside: URL?) {
+    do {
+      return (try make(url), nil)
+    } catch let error as Newer {
+      throw error
+    } catch let error as SQLiteFailure where error.isBusy {
+      throw error
+    } catch {
+      let files = FileManager.default
+      guard files.fileExists(atPath: url.path) else { throw error }
+      let name = url.deletingPathExtension().lastPathComponent
+      let aside = url.deletingLastPathComponent()
+        .appendingPathComponent("\(name)-damaged-\(Int(now.timeIntervalSince1970)).sqlite")
+      try files.moveItem(at: url, to: aside)
+      for suffix in ["-wal", "-shm"] { try? files.removeItem(atPath: url.path + suffix) }
+      return (try make(url), aside)
+    }
   }
 }

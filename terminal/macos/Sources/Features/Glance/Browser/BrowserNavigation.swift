@@ -20,6 +20,14 @@ final class BrowserNavigation: NSObject, WKNavigationDelegate, WKUIDelegate, WKD
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
         guard let url = action.request.url else { return decisionHandler(.cancel) }
         if action.targetFrame?.isMainFrame == false { return decisionHandler(.allow) }
+        if let folder = page?.folder {
+            // A page from disk goes to other pages of its folder; the rest opens beside it, and only when the user clicks.
+            let stays = url.isFileURL && url.standardizedFileURL.path.hasPrefix(folder.standardizedFileURL.path + "/")
+                && PanelFile(path: url.path) == .web
+            if stays, action.targetFrame != nil { return decisionHandler(.allow) }
+            if action.navigationType == .linkActivated { page?.openLink?(url) }
+            return decisionHandler(.cancel)
+        }
         if BrowserURL.destination(url) == .system {
             NSWorkspace.shared.open(url)
             return decisionHandler(.cancel)
@@ -44,11 +52,13 @@ final class BrowserNavigation: NSObject, WKNavigationDelegate, WKUIDelegate, WKD
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         page?.committed()
+        guard page?.folder == nil else { return }
         if #available(macOS 15.4, *), let page { BrowserExtensions.shared.changed(page) }
         if let url = webView.url { BrowserData.recordVisit(url) }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard page?.folder == nil else { return }
         if let url = webView.url, let title = webView.title, !title.isEmpty { BrowserData.recordTitle(title, for: url) }
         Favicons.shared.read(from: webView)
         if #available(macOS 15.4, *), let page { BrowserExtensions.shared.changed(page) }
@@ -96,6 +106,8 @@ final class BrowserNavigation: NSObject, WKNavigationDelegate, WKUIDelegate, WKD
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        // From a page from disk: `decidePolicyFor` has opened what the user clicked.
+        guard page?.folder == nil else { return nil }
         if windowFeatures.width != nil || windowFeatures.height != nil {
             let title = action.request.url.map(BrowserURL.displayHost) ?? "Sign in"
             return WebPopupWindow(configuration: configuration, title: title, over: webView.window) { _ in true }.webView

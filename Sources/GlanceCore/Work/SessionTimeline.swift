@@ -10,6 +10,10 @@ public struct SessionTimeline: Equatable, Sendable {
   public private(set) var settings = SessionSettings()
   /// The prose rows that ended a turn with Claude's own stop_reason. An interrupted turn's last prose isn't here.
   public private(set) var endedTurns: Set<String> = []
+  /// When the transcript last showed Claude at work: a prompt, or a step of a turn that goes on.
+  private(set) var workedAt: Date?
+  /// What Claude started in the background and hasn't heard back from, oldest first; no servers.
+  public private(set) var jobs: [BackgroundJob] = []
   /// The start of the transcript was skipped (very large files).
   public var truncated = false
 
@@ -48,6 +52,7 @@ public struct SessionTimeline: Equatable, Sendable {
   /// user entry. Only the user's own count; a background task's notice or another session's message is not something
   /// they said.
   private mutating func queued(_ attachment: [String: Any], uuid: String, time: Date?) {
+    if attachment["commandMode"] as? String == "task-notification", let text = attachment["prompt"] as? String { end(BackgroundJob.ended(in: text)) }
     guard attachment["type"] as? String == "queued_command", (attachment["commandMode"] as? String ?? "prompt") == "prompt",
           ((attachment["origin"] as? [String: Any])?["kind"] as? String ?? "human") == "human" else { return }
     var text: [String] = [], images: [TimelineImage] = []
@@ -75,7 +80,7 @@ public struct SessionTimeline: Equatable, Sendable {
       switch block["type"] as? String {
       case "tool_result":
         hasToolResult = true
-        settle(block, extra: entry["toolUseResult"] as? [String: Any])
+        settle(block, extra: entry["toolUseResult"] as? [String: Any], time: time, isSidechain: isSidechain)
       case "text": text.append(block["text"] as? String ?? "")
       case "image": if let image = Self.image(block) { images.append(image) }
       default: break
@@ -88,17 +93,16 @@ public struct SessionTimeline: Equatable, Sendable {
     guard !hasToolResult else { return }
 
     // Handle user interrupts
-    if joined.hasPrefix("[Request interrupted by user") {
-      live.working = false
-      live.tool = nil
-      return
-    }
+    if joined.hasPrefix("[Request interrupted by user") { return stopped() }
 
     // A background task's result, which Claude Code hands Claude as a user message. The user didn't say it, and it
     // doesn't mean Claude is working: after a resume nothing may answer it. An `origin` settles it, so a prompt that
     // merely quotes the tag stays a prompt.
     let origin = (entry["origin"] as? [String: Any])?["kind"] as? String
-    if origin == "task-notification" || (origin == nil && joined.hasPrefix("<task-notification>")) { return }
+    if origin == "task-notification" || (origin == nil && joined.hasPrefix("<task-notification>")) {
+      end(BackgroundJob.ended(in: joined))
+      return
+    }
 
     // A `!` command the user ran from Claude's prompt, then its output.
     if let command = Self.between(joined, "<bash-input>", "</bash-input>") {
@@ -127,13 +131,32 @@ public struct SessionTimeline: Equatable, Sendable {
     }
     guard !joined.isEmpty || !images.isEmpty else { return }
     live.working = true
+    workedAt = time
     append(.user(text: joined, images: images), id: uuid, time: time, parent: nil)
   }
 
-  private mutating func settle(_ block: [String: Any], extra: [String: Any]?) {
+  mutating func stopped() {
+    live.working = false
+    live.tool = nil
+  }
+
+  private mutating func end(_ ids: [String]) { jobs.removeAll { ids.contains($0.id) } }
+
+  /// A call that left something running, or stopped it. A subagent's own jobs report to the subagent.
+  private mutating func followJob(_ name: String, _ kind: ToolKind, extra: [String: Any]?, time: Date?) {
+    if name == "TaskStop" || name == "KillShell", case .other(let id) = kind { return end([id]) }
+    let agent = extra?["isAsync"] as? Bool == true ? extra?["agentId"] as? String : nil
+    guard let id = extra?["backgroundTaskId"] as? String ?? agent else { return }
+    let words = if case .bash(let command, let summary) = kind { summary ?? command } else { Self.detail(kind) }
+    guard !BackgroundJob.isServer(words), !jobs.contains(where: { $0.id == id }) else { return }
+    jobs.append(BackgroundJob(id: id, name: words, since: time))
+  }
+
+  private mutating func settle(_ block: [String: Any], extra: [String: Any]?, time: Date?, isSidechain: Bool) {
     guard let id = block["tool_use_id"] as? String, let index = toolIndex[id],
           case .tool(let name, let kind, _, _) = rows[index].kind else { return }
     let isError = block["is_error"] as? Bool == true
+    if !isError, !isSidechain { followJob(name, kind, extra: extra, time: time) }
     var output = "", images: [TimelineImage] = []
     if let s = block["content"] as? String { output = s }
     for part in block["content"] as? [[String: Any]] ?? [] {
@@ -192,6 +215,7 @@ public struct SessionTimeline: Equatable, Sendable {
     if stop == "tool_use" || stop == "pause_turn" {
       // Not only a prompt starts a turn: a background task's result does too, and a tail may begin after the prompt.
       live.working = true
+      workedAt = time
     } else {
       live.working = false
       live.tool = nil

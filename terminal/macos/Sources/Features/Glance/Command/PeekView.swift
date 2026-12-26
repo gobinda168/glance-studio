@@ -145,7 +145,7 @@ struct PeekView: View {
                             .padding(.horizontal, 10).padding(.vertical, 8).frame(maxWidth: .infinity, alignment: .leading)
                             .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(StudioColors.chip))
                     } else {
-                        GlanceMarkdown(markdown: turn.text, size: 12.5, lineSpacing: 4) { _ in }
+                        GlanceMarkdown(markdown: turn.text, size: 12.5, lineSpacing: 4, open: nil)
                     }
                 }
             }

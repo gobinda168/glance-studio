@@ -84,6 +84,16 @@ enum SurfaceScreen {
         model.sendKeyEvent(Ghostty.Input.KeyEvent(key: .tab, action: .release, mods: [.shift]))
     }
 
+    /// Ctrl+U, which empties Claude Code's input a line at a time; nothing on an empty one.
+    static func clearInput(_ view: Ghostty.SurfaceView, holding text: String) {
+        guard let model = view.surfaceModel else { return }
+        // A line and its line break take one each; a long line may count as several.
+        for _ in 0..<min(60, 2 * text.split(separator: "\n", omittingEmptySubsequences: false).count + text.count / 40) {
+            model.sendKeyEvent(Ghostty.Input.KeyEvent(key: .u, action: .press, text: "u", mods: [.ctrl], unshiftedCodepoint: 0x75))
+            model.sendKeyEvent(Ghostty.Input.KeyEvent(key: .u, action: .release, mods: [.ctrl], unshiftedCodepoint: 0x75))
+        }
+    }
+
     private static func press(_ model: Ghostty.Surface, _ key: Ghostty.Input.Key, text: String? = nil) {
         model.sendKeyEvent(Ghostty.Input.KeyEvent(key: key, action: .press, text: text))
         model.sendKeyEvent(Ghostty.Input.KeyEvent(key: key, action: .release))

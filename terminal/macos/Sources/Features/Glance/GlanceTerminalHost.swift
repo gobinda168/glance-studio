@@ -38,6 +38,7 @@ final class GlanceTerminalHost: NSObject {
     private var router = SessionRouter()
     /// Which Claude session runs in which terminal (mods/glance-session's SessionStart hook).
     private let sessionLinks = SessionLinkFolder()
+    private var attachedTimer: Timer?
     /// What a relaunch types into `view`'s restored terminal: the resume of the Claude Code session it was running
     /// when the app quit, or nil (any other command stays gone).
     func resumeCommand(for view: Ghostty.SurfaceView) -> String? {
@@ -153,6 +154,13 @@ final class GlanceTerminalHost: NSObject {
         if !watcher.start() { NSLog("Glance Studio: can't watch ~/.claude/projects") }
         sessionLinks.onChange = { [weak self] links in self?.linksChanged(links) }
         sessionLinks.start()
+        // Attaching to a background session fires no hook, and nothing says when it starts or is cleared: look.
+        let attachedTimer = Timer(timeInterval: 2, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { if let self { self.sessionLinks.linkAttached(self.foregroundPIDs()) } }
+        }
+        attachedTimer.tolerance = 1
+        RunLoop.main.add(attachedTimer, forMode: .common)
+        self.attachedTimer = attachedTimer
         startSummaries()
 
         // One dictation for the app: into the focused split while Studio is in front, typed into the app in front
@@ -225,6 +233,8 @@ final class GlanceTerminalHost: NSObject {
         if StudioFeatures.shared.isOn(.journal) { JournalService.shared.start() }
         // Usage: reads Claude Code's transcripts into usage.sqlite every 2 minutes.
         if StudioFeatures.shared.isOn(.usage) { UsageService.shared.start() }
+        // Memory: the helper collects the agents' sessions into memory.sqlite, once the user turned it on.
+        MemoryService.shared.sync(feature: StudioFeatures.shared.isOn(.memory))
         // Notifications: meetings, terminal alerts and finished Claude turns post to the inbox; cards nudge.
         if StudioFeatures.shared.isOn(.notifications) { startNotifications() }
         // Orb channel: Claude sessions reach the user through cards, the orb and voice (glance mcp → orb.sock).
@@ -475,6 +485,7 @@ final class GlanceTerminalHost: NSObject {
     /// Runs for as long as Studio does: previews must work with the overlay switched off.
     private func startEventServer() {
         events.onEvent = { [weak self] event in self?.overlay?.receive(event) }
+        events.onLive = { LiveWordsFeed.shared.post($0) }
         events.onPreview = { QuickLookPreview.shared.show($0) }
         let onFailure = { (error: Error) in
             // An old Glance.app (or a second copy) holds the hook port: stay up, just without hook events.

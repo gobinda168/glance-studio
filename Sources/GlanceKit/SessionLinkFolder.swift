@@ -31,6 +31,29 @@ public final class SessionLinkFolder {
     try? FileManager.default.removeItem(at: url.appendingPathComponent("\(surface.uuidString).json"))
   }
 
+  /// Links the terminals that show a background session, which no hook does (`SessionLink.attached`). `foreground` is each
+  /// open terminal's foreground process. A new link is a file like the hook's, so it is reported the same way.
+  public func linkAttached(_ foreground: [UUID: Int32]) {
+    let url = self.url
+    DispatchQueue.global(qos: .utility).async {
+      for (surface, pid) in foreground {
+        guard let process = ProcessArguments.read(pid: Int(pid)),
+          let link = SessionLink.attached(surface: surface, executable: process.executable, arguments: process.arguments, home: NSHomeDirectory())
+        else { continue }
+        Self.write(link, in: url, home: NSHomeDirectory())
+      }
+    }
+  }
+
+  /// Writes `link` unless its file already names that session. True when it wrote.
+  @discardableResult
+  nonisolated static func write(_ link: SessionLink, in folder: URL, home: String) -> Bool {
+    let name = "\(link.surface.uuidString).json", file = folder.appendingPathComponent(name)
+    if let data = FileManager.default.contents(atPath: file.path),
+      SessionLink.parse(fileName: name, data: data, home: home)?.transcriptPath == link.transcriptPath { return false }
+    return (try? link.fileData().write(to: file, options: .atomic)) != nil
+  }
+
   private func reload() {
     let url = self.url
     DispatchQueue.global(qos: .utility).async {

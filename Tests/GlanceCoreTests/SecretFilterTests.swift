@@ -39,3 +39,24 @@ import Testing
   #expect(SecretFilter.redact("curl -H 'Authorization: Bearer abc.def' x") == "curl -H 'Authorization: ‹redacted›' x")
   #expect(SecretFilter.redact("git push") == "git push")
 }
+
+@Test func redactsWhatPeoplePasteIntoAChat() {
+  #expect(SecretFilter.redact("use postgres://app:hunter2@db.example.com:5432/main please")
+    == "use postgres://app:‹redacted›@db.example.com:5432/main please")
+  #expect(SecretFilter.redact("redis://:hunter2@cache") == "redis://:‹redacted›@cache")
+  #expect(SecretFilter.redact(#"{"env": {"SOME_API_KEY": "abcd-1234-efgh", "MODE": "local"}}"#)
+    == #"{"env": {"SOME_API_KEY": "‹redacted›", "MODE": "local"}}"#)
+  let body = String(repeating: "Ab3+", count: 16)
+  #expect(SecretFilter.redact("key:\n-----BEGIN RSA PRIVATE KEY-----\n\(body)\n\(body)\nQ==\n-----END RSA PRIVATE KEY-----\nthanks")
+    == "key:\n‹redacted›\nthanks")
+  // Cut off before its end.
+  #expect(SecretFilter.redact("-----BEGIN PRIVATE KEY-----\n\(body)\n\(body)") == "‹redacted›")
+}
+
+@Test func leavesOrdinaryLinksAndJSONAlone() {
+  for text in ["http://localhost:8765/a@b", "ssh://git@github.com:22/me/app.git", "git@github.com:me/app.git",
+               #"{"type": "token", "count": 3}"#] {
+    #expect(SecretFilter.redact(text) == text)
+  }
+  #expect(SecretFilter.redact("the -----BEGIN PRIVATE KEY----- line starts it") == "the ‹redacted› line starts it")
+}

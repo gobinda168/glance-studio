@@ -12,13 +12,15 @@ struct BrowserColumnView: View {
         VStack(spacing: 0) {
             if BrowserColumn.hasSideChat {
                 SegmentedTabs(items: [SegmentItem(value: BrowserColumnModel.Half.browser, title: "Browser", count: nil), SegmentItem(value: .sideChat, title: "Side chat", count: nil)],
-                              selection: $model.half, fill: true)
+                              selection: $model.half, small: true)
+                    .frame(maxWidth: .infinity)
+                    .overlay(alignment: .trailing) { TopBarButton(icon: .close, label: "Close Column", key: "⌥⌘O", iconSize: 13) { BrowserColumn.set(false, model) } }
                     .padding(8)
                 Rectangle().fill(StudioColors.line2).frame(height: 1)
             }
             if BrowserColumn.hasSideChat, model.half == .sideChat { SideChatView(column: model, side: model.side) } else { browser }
         }
-        .background(StudioColors.bar)
+        .background(StudioColors.background)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(model.half == .sideChat ? "Side chat" : "Browser column")
     }
@@ -82,29 +84,48 @@ private struct ColumnBar: View {
 
         var body: some View {
             HStack(spacing: 2) {
-                TopBarButton(icon: .chevronLeft, label: "Back", enabled: state.canGoBack) { model.webView?.goBack() }
-                TopBarButton(icon: .chevronRight, label: "Forward", enabled: state.canGoForward) { model.webView?.goForward() }
+                TopBarButton(icon: .chevronLeft, label: "Back", enabled: state.canGoBack, iconSize: 14) { model.webView?.goBack() }
+                TopBarButton(icon: .chevronRight, label: "Forward", enabled: state.canGoForward, iconSize: 14) { model.webView?.goForward() }
                 TopBarButton(icon: state.isLoading ? .close : .refresh, label: state.isLoading ? "Stop" : "Reload",
-                             enabled: tab.page != nil) {
-                    if state.isLoading { model.webView?.stopLoading() } else { model.webView?.reload() }
+                             enabled: tab.page != nil || tab.file != nil, iconSize: 14) {
+                    if let file = tab.file { file.reload() } else if state.isLoading { model.webView?.stopLoading() } else { model.webView?.reload() }
                 }
-                AddressBar(controller: model, state: state).padding(.horizontal, 4)
-                if #available(macOS 15.4, *) { ExtensionsMenu(model: model) }
+                if let file = tab.file {
+                    // A page from disk may have gone on to another one of its folder.
+                    let path = state.url?.path ?? file.path
+                    FileAddress(folder: file.folder, path: path).padding(.horizontal, 4)
+                    if PanelFile.isEditable(path), !file.isGone {
+                        StudioButton(title: "Edit", style: .soft, height: 28) {
+                            guard let window = model.window else { return }
+                            _ = GlanceEditorHost.openFromPane(path, from: window, directory: nil)
+                        }
+                        .help("Edit in Razor Code").padding(.trailing, 2)
+                    }
+                } else {
+                    AddressBar(controller: model, state: state).padding(.horizontal, 4)
+                    if #available(macOS 15.4, *) { ExtensionsMenu(model: model) }
+                }
                 Menu {
-                    Button("Open in Browser Tab") {
-                        if let url = tab.url { _ = BrowserTabController.open(url: url, from: model.window) }
-                    }.disabled(tab.url == nil)
-                    Button("Copy Link") {
-                        guard let url = tab.url else { return }
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(url.absoluteString, forType: .string)
-                    }.disabled(tab.url == nil)
-                    Divider()
-                    Button("Import Sign-ins…") { model.importing = true }
+                    if let file = tab.file {
+                        FileMenuItems(url: state.url ?? file.url)
+                        Divider()
+                    } else {
+                        Button("Open in Browser Tab") {
+                            if let url = tab.url { _ = BrowserTabController.open(url: url, from: model.window) }
+                        }.disabled(tab.url == nil)
+                        Button("Copy Link") {
+                            guard let url = tab.url else { return }
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(url.absoluteString, forType: .string)
+                        }.disabled(tab.url == nil)
+                        Divider()
+                        Button("Import Sign-ins…") { model.importing = true }
+                    }
                     Button("Close Column") { BrowserColumn.set(false, model) }
-                } label: { StudioIcon(.more, size: 14).foregroundStyle(StudioColors.muted).frame(width: 28, height: 28) }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                    .help("More")
+                } label: { StudioIcon(.more, size: 14).foregroundStyle(StudioColors.muted).frame(width: 28, height: 28).contentShape(Rectangle()) }
+                    // The borderless style shows only text and images, so not this icon.
+                    .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+                    .help("More").accessibilityLabel("More")
             }
             .padding(.horizontal, 8).padding(.vertical, 6)
         }
@@ -115,16 +136,20 @@ private struct ColumnTabStrip: View {
     @ObservedObject var model: BrowserColumnModel
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 4) {
-                ForEach(model.tabs) { tab in
-                    ColumnTabChip(tab: tab, state: tab.state, selected: tab.id == model.selectedID,
-                                  closable: model.tabs.count > 1,
-                                  select: { model.select(tab.id) }, close: { model.close(tab.id) })
+        ScrollViewReader { strip in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    ForEach(model.tabs) { tab in
+                        ColumnTabChip(tab: tab, state: tab.state, selected: tab.id == model.selectedID,
+                                      closable: model.tabs.count > 1,
+                                      select: { model.select(tab.id) }, close: { model.close(tab.id) })
+                    }
+                    TopBarButton(icon: .plus, label: "New Tab", iconSize: 12, side: 24) { model.newTab() }
                 }
-                TopBarButton(icon: .plus, label: "New Tab") { model.newTab() }
+                .padding(.horizontal, 8).padding(.vertical, 4)
             }
-            .padding(.horizontal, 8).padding(.vertical, 4)
+            .onAppear { strip.scrollTo(model.selectedID) }
+            .onChange(of: model.selectedID) { strip.scrollTo(model.selectedID) }
         }
     }
 }
@@ -140,10 +165,16 @@ private struct ColumnTabChip: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            StudioIcon(.globe, size: 12).foregroundStyle(StudioColors.muted)
-            Text(tab.title).lineLimit(1).truncationMode(.tail)
-                .font(.studio(11.5, selected ? .medium : .regular))
-                .foregroundStyle(selected ? StudioColors.ink : StudioColors.muted)
+            StudioIcon(icon, size: 12).foregroundStyle(selected ? StudioColors.ink : StudioColors.muted)
+            Group {
+                if let url = tab.url, url.isFileURL {
+                    AtMost(width: closable && (hovering || selected) ? 114 : 136) { FileNameText(name: tab.title) }
+                } else {
+                    Text(tab.title).lineLimit(1).truncationMode(.tail)
+                }
+            }
+            .font(.studio(11.5, selected ? .medium : .regular))
+            .foregroundStyle(selected ? StudioColors.ink : StudioColors.muted)
             if closable && (hovering || selected) {
                 // Without the shape only the ×'s thin strokes take the click, and the rest selects the tab.
                 Button(action: close) {
@@ -164,6 +195,16 @@ private struct ColumnTabChip: View {
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(selected ? [.isSelected, .isButton] : .isButton)
     }
+
+    private var icon: StudioIcons.Name {
+        guard let url = tab.url, url.isFileURL else { return .globe }
+        return switch PanelFile(path: url.path) {
+        case .web: .globe
+        case .pdf, .markdown: .docs
+        case .video: .film
+        case .quickLook, nil: .file
+        }
+    }
 }
 
 private struct ColumnContent: View {
@@ -171,7 +212,9 @@ private struct ColumnContent: View {
     @ObservedObject var tab: ColumnTab
 
     var body: some View {
-        if let page = tab.page {
+        if let file = tab.file {
+            ColumnFileView(model: model, tab: tab, file: file).id(ObjectIdentifier(file))
+        } else if let page = tab.page {
             ColumnPage(page: page)
         } else {
             ColumnStart(model: model)
@@ -179,7 +222,7 @@ private struct ColumnContent: View {
     }
 }
 
-private struct ColumnPage: View {
+struct ColumnPage: View {
     @ObservedObject var page: WebPage
 
     var body: some View {

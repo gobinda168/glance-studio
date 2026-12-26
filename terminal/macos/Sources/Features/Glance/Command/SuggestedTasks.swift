@@ -152,7 +152,7 @@ struct SuggestedUnderReply: View {
             }
             .padding(.top, 12)
             .overlay(alignment: .top) { Rectangle().fill(StudioColors.line2).frame(height: 1) }
-            .padding(.top, 20)
+            .padding(.top, 24)
         }
     }
 }

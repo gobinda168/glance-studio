@@ -42,6 +42,23 @@ extension StudioIcon {
     }
 }
 
+/// The inside of an icon with one closed outline (play), under its stroke.
+struct StudioIconFill: View {
+    let name: StudioIcons.Name
+    let size: CGFloat
+
+    init(_ name: StudioIcons.Name, size: CGFloat) {
+        self.name = name
+        self.size = size
+    }
+
+    var body: some View {
+        ZStack { ForEach(Array(StudioIcons.shapes(name).enumerated()), id: \.offset) { _, shape in IconShape(segments: shape.segments).fill() } }
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
+    }
+}
+
 /// An icon's shape on the 24-unit grid, scaled into its frame.
 private struct IconShape: Shape {
     let segments: [SVGPath.Segment]

@@ -50,6 +50,7 @@ final class StudioFeatures: ObservableObject {
         if feature == .browser && isOn(.browser) { BrowserApps.shared.start() }
         if feature == .journal { isOn(.journal) ? JournalService.shared.start() : JournalService.shared.stop() }
         if feature == .usage { isOn(.usage) ? UsageService.shared.start() : UsageService.shared.stop() }
+        if feature == .memory { MemoryService.shared.sync(feature: isOn(.memory)) }
         if feature == .tickets { isOn(.tickets) ? GlanceTerminalHost.shared.startTickets() : TicketService.shared.stop() }
         if feature == .automations {
             isOn(.automations) ? GlanceTerminalHost.shared.startAutomations() : GlanceTerminalHost.shared.stopAutomations()
@@ -74,7 +75,7 @@ final class StudioFeatures: ObservableObject {
         if feature == .tasks || feature == .commandCenter { TaskSessions.shared.sync() }
         if [.pet, .tasks, .commandCenter, .needsYou].contains(feature) { NeedsYouPanel.shared.sync() }
         if feature == .needsYou { isOn(.needsYou) ? NeedsYouStudio.shared.start() : NeedsYouStudio.shared.stop() }
-        if [.pet, .tasks, .commandCenter, .needsYou].contains(feature) { PetOrb.shared.sync() }
+        if [.pet, .petCore, .tasks, .commandCenter, .needsYou].contains(feature) { PetOrb.shared.sync() }
     }
 
     private static func savedChoices() -> [Feature: Bool] {

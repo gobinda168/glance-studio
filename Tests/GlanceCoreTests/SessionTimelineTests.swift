@@ -276,3 +276,38 @@ private func queued(_ prompt: String, origin: String? = "human", mode: String = 
   #expect(text == "look at this")
   #expect(images.count == 1)
 }
+
+private func background(_ call: String, _ job: String, _ description: String) -> [String] {
+  [#"{"type":"assistant","uuid":"a\#(call)","message":{"id":"m\#(call)","role":"assistant","content":[{"type":"tool_use","id":"\#(call)","name":"Bash","input":{"command":"x","description":"\#(description)","run_in_background":true}}],"stop_reason":"tool_use"}}"#,
+   #"{"type":"user","uuid":"u\#(call)","timestamp":"2026-11-01T10:01:00.000Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"\#(call)","content":"Command running in background with ID: \#(job)."}]},"toolUseResult":{"stdout":"","stderr":"","backgroundTaskId":"\#(job)"}}"#]
+}
+
+@Test func backgroundJobsAreOpenUntilTheirNotice() {
+  var t = timeline([prompt] + background("j1", "b1", "Build the app") + background("j2", "b2", "Run the tests") + background("j3", "b3", "Serve the replica locally") + [done])
+  #expect(t.jobs.map(\.name) == ["Build the app", "Run the tests"])
+  #expect(t.jobs.first?.since == SessionTimeline.date("2026-11-01T10:01:00.000Z"))
+  // A report on a job that goes on, then a notice that comes while Claude works.
+  t.ingest(line: #"{"type":"user","uuid":"n0","origin":{"kind":"task-notification"},"message":{"role":"user","content":"<task-notification>\n<task-id>b1</task-id>\n<event>half way</event>\n</task-notification>"}}"#)
+  #expect(t.jobs.count == 2)
+  t.ingest(line: #"{"type":"attachment","uuid":"n1","attachment":{"type":"queued_command","commandMode":"task-notification","prompt":"<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>"}}"#)
+  #expect(t.jobs.map(\.id) == ["b2"])
+  // The user quoting a notice ends nothing.
+  t.ingest(line: #"{"type":"user","uuid":"n2","origin":{"kind":"human"},"message":{"role":"user","content":"<task-notification><task-id>b2</task-id><status>completed</status></task-notification>"}}"#)
+  #expect(t.jobs.map(\.id) == ["b2"])
+  t.ingest(line: #"{"type":"user","uuid":"n3","origin":{"kind":"task-notification"},"message":{"role":"user","content":"<task-notification><task-id>b2</task-id><status>failed</status></task-notification>"}}"#)
+  #expect(t.jobs.isEmpty)
+}
+
+@Test func anAgentIsAJobAndAStoppedJobIsOver() {
+  let agent = [#"{"type":"assistant","uuid":"g1","message":{"id":"mg","role":"assistant","content":[{"type":"tool_use","id":"g","name":"Agent","input":{"description":"Review the branch","prompt":"p"}}],"stop_reason":"tool_use"}}"#,
+               #"{"type":"user","uuid":"g2","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"g","content":"launched"}]},"toolUseResult":{"isAsync":true,"agentId":"ag1"}}"#]
+  let stop = [#"{"type":"assistant","uuid":"s1","message":{"id":"ms","role":"assistant","content":[{"type":"tool_use","id":"s","name":"TaskStop","input":{"task_id":"b1"}}],"stop_reason":"tool_use"}}"#,
+              #"{"type":"user","uuid":"s2","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"s","content":"stopped"}]}}"#]
+  #expect(timeline(agent + background("j1", "b1", "Build the app") + stop).jobs.map(\.name) == ["Review the branch"])
+}
+
+@Test func serversAreNotWaitedFor() {
+  let servers = ["Serve the mock folder on this Mac only", "Start dev server on port 3001", "Restart the site dev server", "Run the dry-run inbox server on port 8082", "Open a public Cloudflare tunnel"]
+  #expect(servers.allSatisfy(BackgroundJob.isServer))
+  #expect(!["Build main's Glance Studio and check it", "Run each test target at the same time", "Wait for the remote image build to finish"].contains(where: BackgroundJob.isServer))
+}

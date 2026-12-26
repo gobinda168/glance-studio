@@ -15,8 +15,6 @@ public enum UsageScanner {
     }
   }
 
-  static let chunk = 1 << 20
-
   /// Every transcript under `projects`.
   public static func transcripts(in projects: URL) -> [URL] {
     let files = FileManager.default
@@ -49,45 +47,49 @@ public enum UsageScanner {
     for (index, url) in urls.enumerated() {
       defer { progress(Progress(done: index + 1, total: urls.count)) }
       let path = url.path
-      guard let attributes = try? FileManager.default.attributesOfItem(atPath: path) else { continue }
-      let size = (attributes[.size] as? NSNumber)?.intValue ?? 0
-      let inode = (attributes[.systemFileNumber] as? NSNumber)?.intValue ?? 0
-      let mark = marks[path]
-      if let mark, mark.inode == inode, mark.size == size { continue }
-      let start = mark.map { $0.inode == inode && size >= $0.offset ? $0.offset : 0 } ?? 0
+      guard var mark = unread(url, since: marks[path]) else { continue }
       var records: [UsageRecord] = []
-      guard let end = readLines(url, from: start, line: { text, offset in
+      guard let end = readLines(url, from: mark.offset, line: { text, offset in
         if let record = UsageImport.record(line: text, file: path, offset: offset, root: root, temporary: temporary) {
           records.append(record)
         }
       }) else { continue }
-      try store.save(records, path: path, mark: UsageStore.FileMark(offset: end, inode: inode, size: size))
+      mark.offset = end
+      try store.save(records, path: path, mark: mark)
       read += records.count
     }
     try store.keepMarks(only: Set(urls.map(\.path)))
     return read
   }
 
-  /// Calls `line` with each complete line of `url` from `offset` and the line's own offset, reading a megabyte at a
-  /// time; returns the offset just past the last newline, or nil when the file can't be opened.
+  /// `url`'s mark as it is now, with `offset` where to go on reading: the start when the file is new, replaced (another
+  /// inode) or shorter than what was read. Nil when nothing changed since `mark`.
+  static func unread(_ url: URL, since mark: UsageStore.FileMark?) -> UsageStore.FileMark? {
+    guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path) else { return nil }
+    let size = (attributes[.size] as? NSNumber)?.intValue ?? 0
+    let inode = (attributes[.systemFileNumber] as? NSNumber)?.intValue ?? 0
+    if let mark, mark.inode == inode, mark.size == size { return nil }
+    let start = mark.map { $0.inode == inode && size >= $0.offset ? $0.offset : 0 } ?? 0
+    return UsageStore.FileMark(offset: start, inode: inode, size: size)
+  }
+
+  /// Calls `line` with each complete line of `url` from `offset` and the line's own offset; returns the offset just
+  /// past the last newline, or nil when the file can't be opened.
   static func readLines(_ url: URL, from offset: Int, line: (String, Int) -> Void) -> Int? {
-    guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
-    defer { try? handle.close() }
-    guard (try? handle.seek(toOffset: UInt64(offset))) != nil else { return nil }
-    var buffer = Data()
-    var bufferStart = offset
-    while let data = try? handle.read(upToCount: chunk), !data.isEmpty {
-      buffer.append(data)
-      var lineStart = 0
-      while let newline = buffer[lineStart...].firstIndex(of: 0x0A) {
-        line(String(decoding: buffer[lineStart..<newline], as: UTF8.self), bufferStart + lineStart)
-        lineStart = newline + 1
+    guard let file = fopen(url.path, "r") else { return nil }
+    defer { fclose(file) }
+    guard fseeko(file, off_t(offset), SEEK_SET) == 0 else { return nil }
+    var bytes: UnsafeMutablePointer<CChar>?
+    var capacity = 0
+    defer { free(bytes) }
+    var start = offset
+    while case let count = getline(&bytes, &capacity, file), count > 0, let bytes, bytes[count - 1] == 0x0A {
+      // Reading JSON leaves autoreleased objects behind: gigabytes over a first import.
+      autoreleasepool {
+        line(String(decoding: UnsafeRawBufferPointer(start: bytes, count: count - 1), as: UTF8.self), start)
       }
-      if lineStart > 0 {
-        buffer = Data(buffer[lineStart...])
-        bufferStart += lineStart
-      }
+      start += count
     }
-    return bufferStart
+    return start
   }
 }

@@ -122,6 +122,7 @@ final class SpeechQueue {
     } else {
       _ = narrator.useChosenVoice(cache: cache)
     }
+    narrator.tight = next.pet != nil
     // A small voice is a little quicker too, as a recording played faster is.
     narrator.pitch = next.pet?.pitch ?? 1
     narrator.rate = Float(Prefs.panel.speed * (next.pet?.pitch ?? 1))

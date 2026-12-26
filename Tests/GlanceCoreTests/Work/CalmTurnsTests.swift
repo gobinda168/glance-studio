@@ -18,79 +18,106 @@ import Testing
   func check(_ id: String, _ name: String, ok: Bool, at: Double, on environment: String? = nil) -> ProofCheckRun {
     ProofCheckRun(id: id, name: name, environment: environment, command: "x", exitCode: ok ? 0 : 1, outputTail: "", at: Date(timeIntervalSince1970: at))
   }
-  func page(_ rows: [TimelineRow], ended: Set<String> = [], open: Set<String> = [], earlier: Bool = true, checks: [ProofCheckRun] = []) -> CalmTurns.Page {
-    CalmTurns.page(TimelineLayout.blocks(rows), ended: ended, open: open, earlier: earlier, checks: checks)
+  func page(_ rows: [TimelineRow], ended: Set<String> = [], open: Set<String> = [], checks: [ProofCheckRun] = [], working: Bool = false, next: TimelineRow? = nil) -> CalmTurns.Page {
+    CalmTurns.page(TimelineLayout.blocks(rows), ended: ended, open: open, checks: checks, working: working, next: next)
   }
-  /// The items in short: a block by its id, a steps line as "[words]", the earlier questions as "+n".
+  /// The items in short: a block or an answer by its row's id, a work line as "[words]".
   func shape(_ page: CalmTurns.Page) -> [String] {
-    page.items.map { item in
-      switch item { case .block(let block): block.id; case .steps(let steps): "[\(steps.words)]"; case .earlier(let count): "+\(count)" }
+    page.items.compactMap { item in
+      switch item { case .block(let block): block.id; case .work(let work): "[\(work.words)]"; case .answer(let work, let row): row?.id ?? (work.live ? "…" : nil) }
     }
   }
   func words(_ rows: [TimelineRow], checks: [ProofCheckRun] = []) -> String {
-    shape(page([user("u")] + rows + [prose("z")], checks: checks)).last ?? ""
+    shape(page([user("u")] + rows + [prose("z")], checks: checks))[1]
   }
 
   // MARK: What shows
 
-  @Test func aTurnIsTheQuestionTheAnswerAndOneLine() {
-    #expect(shape(page([user("u"), prose("a"), edit("e", "x.swift"), bash("b"), prose("z")])) == ["u", "z", "[Changed 1 file, ran 1 command]"])
+  @Test func aTurnIsTheQuestionOneLineAndTheAnswer() {
+    #expect(shape(page([user("u"), prose("a"), edit("e", "x.swift"), bash("b"), prose("z")])) == ["u", "[Ran 1 command]", "z"])
+    #expect(shape(page([user("u"), prose("z")])) == ["u", "[Answered]", "z"])
   }
 
   @Test func anOpenLineShowsEveryStepInOrder() {
     let rows = [user("u"), prose("a"), edit("e", "x.swift"), prose("z"), user("v"), bash("c"), prose("y")]
     let page = page(rows, open: ["u"])
-    #expect(shape(page) == ["u", "z", "[Changed 1 file]", "a", "e", "v", "y", "[Ran 1 command]"])
+    #expect(shape(page) == ["u", "[Changed 1 file]", "a", "e", "z", "v", "[Ran 1 command]", "y"])
     #expect(Set(page.items.map(\.id)).count == page.items.count)
   }
 
   @Test func nothingIsHiddenWithoutALine() {
     let rows = [user("u"), prose("a"), prose("z"), user("v"), bash("c"), user("w"), prose("only")]
-    #expect(shape(page(rows)) == ["u", "z", "[1 earlier message]", "v", "[Ran 1 command]", "w", "only"])
+    #expect(shape(page(rows)) == ["u", "[1 earlier message]", "z", "v", "[Ran 1 command]", "w", "[Answered]", "only"])
     #expect(Set(shape(page(rows, open: ["u", "v", "w"]))).isSuperset(of: rows.map(\.id)))
   }
 
-  @Test func onlyTheNewestQuestionShowsUntilTheEarlierAreAskedFor() {
+  @Test func thePageOpensAtTheNewestQuestionWithTheEarlierAboveIt() {
     let rows = [user("u"), prose("a"), user("v"), bash("c"), prose("b"), user("w"), prose("z")]
-    #expect(shape(page(rows, ended: ["a", "b"], earlier: false)) == ["+2", "w", "z"])
-    #expect(shape(page(rows, ended: ["a", "b"])) == ["u", "a", "v", "b", "[Ran 1 command]", "w", "z"])
-    #expect(shape(page([user("u"), prose("a")], ended: ["a"], earlier: false)) == ["u", "a"])
+    let page = page(rows, ended: ["a", "b"])
+    #expect(page.items[page.newest].id == "w")
+    #expect(shape(page) == ["u", "[Answered]", "a", "v", "[Ran 1 command]", "b", "w", "[Answered]", "z"])
+    #expect(self.page([user("u"), prose("a")], ended: ["a"]).newest == 0)
   }
 
   /// "Also do this", sent while Claude works, doesn't push the first question out of sight.
   @Test func aMessageSentMidTurnKeepsTheQuestionBeforeIt() {
-    let page = page([user("t"), prose("a"), user("u"), bash("b"), user("v"), prose("z")], ended: ["a", "z"], earlier: false)
-    #expect(shape(page) == ["+1", "u", "[Ran 1 command]", "v", "z"])
+    let page = page([user("t"), prose("a"), user("u"), bash("b"), user("v"), prose("z")], ended: ["a", "z"])
+    #expect(shape(page) == ["t", "[Answered]", "a", "u", "[Ran 1 command]", "v", "[Answered]", "z"])
+    #expect(page.items[page.newest].id == "u")
     #expect(page.ask == "v" && page.reply == "z")
   }
 
   /// A background task that finishes wakes Claude with no message of yours: the answer before it stays.
   @Test func anAnswerStaysWhenClaudeIsWokenAfterIt() {
-    #expect(shape(page([user("u"), bash("b"), prose("answer"), bash("c"), prose("The build finished")], ended: ["answer", "The build finished"], earlier: false))
-            == ["u", "answer", "[Ran 1 command]", "The build finished", "[Ran 1 command]"])
+    #expect(shape(page([user("u"), bash("b"), prose("answer"), bash("c"), prose("The build finished")], ended: ["answer", "The build finished"]))
+            == ["u", "[Ran 1 command]", "answer", "[Ran 1 command]", "The build finished"])
   }
 
   @Test func compactionInATurnIsAStepAndDoesntEndIt() {
-    #expect(shape(page([user("u"), prose("a"), row("k", .compact), bash("b"), prose("z")])) == ["u", "z", "[Ran 1 command]"])
-    #expect(shape(page([user("u"), prose("z"), row("k", .compact), row("m", .command(name: "/model", output: nil))], ended: ["z"])) == ["u", "z", "[Context compacted]", "m"])
+    #expect(shape(page([user("u"), prose("a"), row("k", .compact), bash("b"), prose("z")])) == ["u", "[Ran 1 command]", "z"])
+    #expect(shape(page([user("u"), prose("z"), row("k", .compact), row("m", .command(name: "/model", output: nil))], ended: ["z"])) == ["u", "[Answered]", "z", "[Context compacted]", "m"])
   }
 
   @Test func aTranscriptThatStartsMidTurnHasALineToo() {
-    let page = page([bash("b"), prose("z")], earlier: false)
-    #expect(shape(page) == ["z", "[Ran 1 command]"])
+    let page = page([bash("b"), prose("z")])
+    #expect(shape(page) == ["[Ran 1 command]", "z"])
     #expect(page.ask == nil && page.reply == "z")
+  }
+
+  // MARK: While Claude works
+
+  /// The line and the answer have their place from the first second, and keep it as the turn goes on.
+  @Test func nothingChangesPlaceWhileATurnGoesOn() {
+    let running = row("r", .tool(name: "Read", kind: .read(path: "a/x.ts"), result: nil, denied: false))
+    let stages = [[user("u")], [user("u"), running], [user("u"), bash("b"), prose("note")], [user("u"), bash("b"), prose("note"), edit("e", "x.ts"), prose("z")]]
+    #expect(stages.map { shape(page($0, working: true)) } == [["u", "[Thinking]", "…"], ["u", "[Reading x.ts]", "…"], ["u", "[Thinking]", "note"], ["u", "[Thinking]", "z"]])
+    #expect(Set(stages.map { page($0, working: true).items.map(\.id) }).count == 1)
+    #expect(page(stages[3], ended: ["z"]).items.map(\.id) == page(stages[3], working: true).items.map(\.id))
+  }
+
+  @Test func aCallBeingWrittenCountsAsWhatClaudeDoes() throws {
+    let next = LiveWords.Tool(name: "Edit", input: ["file_path": "a/x.ts"]).row(root: nil)
+    let page = page([user("u")], working: true, next: next)
+    #expect(shape(page) == ["u", "[Editing x.ts]", "…"])
+    guard case .work(let work) = page.items[1] else { Issue.record("no line"); return }
+    #expect(work.stages.first?.state == .now)
+  }
+
+  @Test func aCommandWithNothingAfterItHasNoLine() {
+    #expect(shape(page([row("m", .command(name: "/model", output: nil))])) == ["m"])
   }
 
   // MARK: The line's words
 
   @Test func theLineCountsWhatAgentsDidAndNotWhatDidntHappen() {
     #expect(words([tool("t", .task(summary: "s")), edit("e", "a.swift", parent: "t"), edit("f", "a.swift"), edit("g", "b.swift", denied: true), edit("h", "c.swift", failed: true)])
-            == "[Changed 1 file, used 1 agent]")
+            == "[Used 1 agent]")
   }
 
   @Test func workWithNothingToCountStillHasWords() {
     #expect(words([tool("r", .read(path: "a.swift")), tool("s", .read(path: "b.swift"))]) == "[Read 2 files]")
-    #expect(words([tool("r", .read(path: "a.swift")), tool("s", .web("x"))]) == "[2 steps]")
+    #expect(words([tool("r", .read(path: "a.swift")), tool("s", .web("x"))]) == "[Read 1 file]")
+    #expect(words([edit("e", "docs/plan.md"), tool("r", .read(path: "a.swift"))]) == "[Changed 1 file, read 1 file]")
     #expect(words([tool("s", .other(detail: "x"))]) == "[1 step]")
     #expect(words([edit("g", "b.swift", denied: true)]) == "[1 step]")
   }

@@ -13,6 +13,9 @@ struct PetTalkTests {
     /// What the voice waits for, when a test wants it to be still talking.
     var talking: CheckedContinuation<Bool, Never>?
     var holds = false
+    /// The small model's answer to "Hello"; nil when it has none.
+    var line: String?
+    var made: [String] = [], guesses: [Bool] = [], guessed: String?
   }
 
   let fake = Fake()
@@ -29,6 +32,8 @@ struct PetTalkTests {
       return true
     }
     outside.isWorking = { fake.working }
+    outside.isChat = { $0 == "Hello" }
+    outside.chat = { _ in fake.line }
     outside.say = { text in
       fake.said.append(text)
       guard fake.holds else { return true }
@@ -39,6 +44,9 @@ struct PetTalkTests {
       fake.talking?.resume(returning: false)
       fake.talking = nil
     }
+    outside.ready = { fake.made.append($0) }
+    outside.guess = { fake.guesses.append($0) }
+    outside.guessed = { fake.guessed }
     outside.silence = { fake.silence }
     outside.warm = {}
     return PetTalk(outside)
@@ -73,6 +81,123 @@ struct PetTalkTests {
     await pause()
     #expect(fake.said == ["I'm great!", "Bye."] && fake.tricks == [.wave])
     #expect(pet.state == .quiet && pet.face == nil && fake.listens == 0)
+  }
+
+  @Test func itTalksWhileClaudeStillWrites() async {
+    let pet = make()
+    fake.holds = true
+    say("Any plans?", to: pet)
+    pet.saying("[happy] One meeting.")
+    await until { fake.said.count == 1 }
+    #expect(fake.said == ["One meeting."] && pet.state == .answering && pet.face == .done && pet.caption?.text == "One meeting.")
+    // The next one is made while the first is still said.
+    pet.saying("Then lunch. [wave]")
+    #expect(fake.made == ["Then lunch."] && fake.said.count == 1 && pet.caption?.text == "One meeting. Then lunch.")
+    answer("[happy] One meeting. Then lunch. [wave]", detail: "| a |", to: pet)
+    fake.holds = false
+    fake.talking?.resume(returning: true)
+    fake.talking = nil
+    await until { pet.state == .quiet }
+    #expect(fake.said == ["One meeting.", "Then lunch."] && fake.tricks == [.wave])
+    #expect(pet.caption == .init(text: "One meeting. Then lunch.", more: "| a |"))
+  }
+
+  @Test func itThinksAgainWhileClaudeLooksSomethingUp() async {
+    let pet = make()
+    pet.start()
+    say("Any mail?", to: pet)
+    pet.saying("Let me check.")
+    await until { pet.state == .thinking }
+    #expect(fake.said == ["Let me check."] && fake.listens == 1)
+    pet.saying("One from Asha.")
+    answer("One from Asha.", to: pet)
+    await until { fake.listens == 2 }
+    #expect(fake.said == ["Let me check.", "One from Asha."] && pet.state == .opening)
+  }
+
+  @Test func theRestOfAnAnswerIsNotSaidOverTheUser() async {
+    // A tap: nothing more of it, and the chat goes on.
+    let pet = make()
+    pet.start()
+    fake.holds = true
+    say("Tell me a story", to: pet)
+    pet.saying("Once upon a time.")
+    await until { fake.said.count == 1 }
+    #expect(pet.tapped() && pet.state == .opening)
+    pet.saying("The end.")
+    answer("Once upon a time. The end.", to: pet)
+    await pause()
+    #expect(fake.said == ["Once upon a time."] && fake.listens == 2 && pet.caption == nil)
+    pet.end()
+    // Talking over it: the whole answer is shown.
+    say("Another", to: pet)
+    pet.saying("A fox.")
+    await until { fake.said.count == 2 }
+    pet.began()
+    pet.saying("It ran.")
+    answer("A fox. It ran.", to: pet)
+    await pause()
+    #expect(fake.said.last == "A fox." && pet.caption?.text == "A fox. It ran.")
+    // Claude stopped in the middle.
+    pet.end()
+    say("Once more", to: pet)
+    pet.saying("A cat.")
+    await until { fake.said.count == 3 }
+    fake.working = false
+    pet.gaveUp()
+    #expect(pet.state == .quiet)
+  }
+
+  @Test func theWordsAreMadeOutBeforeTheEndIsSure() async {
+    let pet = make()
+    pet.start()
+    pet.began()
+    fake.level = 0.1
+    await pause(0.5)
+    fake.level = 0.003
+    await until { fake.guesses == [true] }
+    fake.guessed = "What is next today?"
+    await until { fake.releases == 1 }
+    #expect(fake.guesses == [true] && fake.releases == 1 && pet.caption == .init(text: "What is next today?", isUser: true))
+  }
+
+  @Test func theQuietAroundAVoiceIsCut() {
+    let quiet = [Float](repeating: 0, count: 8000), voice = [Float](repeating: 0.2, count: 4000)
+    #expect(KokoroVoice.heard(quiet + voice + quiet, rate: 20000) == 6800..<15999)
+    #expect(KokoroVoice.heard(quiet, rate: 20000) == 0..<8000 && KokoroVoice.heard(voice, rate: 20000) == 0..<4000)
+  }
+
+  @Test func smallTalkStaysOnThisMacUnlessTheModelHasNothingToSay() async {
+    let pet = make()
+    fake.line = "Hi! Snacks?"
+    say("Hello", to: pet)
+    #expect(pet.state == .thinking)
+    await until { fake.said == ["Hi! Snacks?"] }
+    #expect(fake.asked.isEmpty && fake.said == ["Hi! Snacks?"])
+    fake.line = nil
+    say("Hello", to: pet)
+    await until { !fake.asked.isEmpty }
+    #expect(fake.asked == ["Hello"])
+  }
+
+  @Test func smallTalkThatWasStoppedIsNotSaid() async {
+    let pet = make()
+    fake.line = "Hi! Snacks?"
+    say("Hello", to: pet)
+    pet.end()
+    await pause()
+    #expect(fake.said.isEmpty && fake.asked.isEmpty && pet.state == .quiet)
+  }
+
+  @Test func aSlowAnswerIsAnnouncedAndStillSaid() async {
+    let pet = make()
+    say("Any mail?", to: pet)
+    pet.looking()
+    await until { fake.said.count == 1 && pet.state == .thinking }
+    #expect(pet.state == .thinking)
+    answer("One from Asha.", to: pet)
+    await until { fake.said.count == 2 }
+    #expect(fake.said == ["Let me look into that.", "One from Asha."])
   }
 
   @Test func aChatListensAgainUntilBye() async {

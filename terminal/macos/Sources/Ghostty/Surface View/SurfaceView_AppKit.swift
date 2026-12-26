@@ -1639,6 +1639,7 @@ extension Ghostty {
                     item.representedObject = url
                     item.setImageIfDesired(systemSymbolName: "arrow.up.forward.app")
                 }
+                addFileItems(for: link, to: menu)
                 let path = URL(string: link).flatMap { $0.isFileURL ? $0.path(percentEncoded: false) : nil }
                 item = menu.addItem(withTitle: path == nil ? "Copy Link" : "Copy Path",
                                     action: #selector(copyLink(_:)), keyEquivalent: "")
@@ -1696,6 +1697,43 @@ extension Ghostty {
             guard let surface else { return nil }
             let link = Ghostty.AllocatedString(ghostty_surface_link_at_cursor(surface)).string
             return link.isEmpty ? nil : link
+        }
+
+        /// GLANCE: the places that can show the file a link names: this terminal's side panel, Hyperviz, a preview.
+        private func addFileItems(for link: String, to menu: NSMenu) {
+            guard let controller = window?.windowController as? BaseTerminalController,
+                  let path = GlanceEditorHost.file(link, relativeTo: pwd) else { return }
+            func add(_ title: String, _ action: Selector, _ symbol: String) {
+                let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+                item.representedObject = path
+                item.setImageIfDesired(systemSymbolName: symbol)
+            }
+            if BrowserColumn.isEnabled, PanelFile(path: path) != nil {
+                add("Open in Side Panel", #selector(openFileInSidePanel(_:)), "sidebar.right")
+            }
+            // Only a Claude session has a reply for Hyperviz to draw the file in.
+            if ReplyFile.kind(ofPath: path) != nil, GlanceMode.isAvailable(controller.window),
+               GlanceTerminalHost.shared.sessionLink(for: id) != nil {
+                add("Show in Hyperviz", #selector(showInHyperviz(_:)), "text.below.photo")
+            }
+            if !FilePreview.opensInEditor(path) { add("Quick Look", #selector(quickLookFile(_:)), "eye") }
+        }
+
+        @objc private func openFileInSidePanel(_ sender: NSMenuItem) {
+            guard let path = sender.representedObject as? String else { return }
+            BrowserColumn.open(URL(fileURLWithPath: path), from: self)
+        }
+
+        @objc private func showInHyperviz(_ sender: NSMenuItem) {
+            guard let controller = window?.windowController as? BaseTerminalController else { return }
+            _ = controller.glanceSessionModel(following: id)
+            GlanceMode.set(true, in: controller)
+            NoticeRouter.focus(self)
+        }
+
+        @objc private func quickLookFile(_ sender: NSMenuItem) {
+            guard let path = sender.representedObject as? String else { return }
+            QuickLookPreview.shared.show(path)
         }
 
         /// Glance: a dev server's page goes to the tab already on it; any other address gets a new tab.

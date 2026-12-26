@@ -278,15 +278,33 @@ public enum PetVoice {
     await withCheckedContinuation { spoken in say(text) { spoken.resume(returning: $0) } }
   }
 
+  /// The next thing it says, made while it still says this one.
+  static func ready(_ text: String) { KokoroVoice.shared.ready(text, voice: Prefs.petVoice.id) }
+
+  private static var isHeld = false
+
+  /// While the pet shows, its hearing and its voice stay loaded (about 200 MB): macOS forgets how it prepared them a minute or two
+  /// after they were freed, and then the first words take 10 s to make out and 7 s to say.
+  public static func hold(_ on: Bool) {
+    guard on != isHeld else { return }
+    isHeld = on
+    KokoroVoice.shared.hold(on)
+    if on { CardVoiceAnswer.release.begin() } else { CardVoiceAnswer.release.end() }
+    if on, MeetingSpeechModels.isDownloaded { Task { try? await MeetingSpeechModels.shared.loadTranscription() } }
+  }
+
   private static func say(_ text: String, done: @escaping (Bool) -> Void) {
-    stop()
+    SpeechQueue.shared.stop(owner: owner)
     SpeechQueue.shared.say(text, interrupt: false, owner: owner, pet: (Prefs.petVoice.id, Prefs.petPitch), done: done)
   }
 
   /// The mouth for what Glance is saying; nil while it says nothing.
   public static var mouth: CGSize? { SpeechQueue.shared.mouth }
 
-  public static func stop() { SpeechQueue.shared.stop(owner: owner) }
+  public static func stop() {
+    KokoroVoice.shared.forget()
+    SpeechQueue.shared.stop(owner: owner)
+  }
   public static var isSpeaking: Bool { SpeechQueue.shared.isSpeaking }
 }
 

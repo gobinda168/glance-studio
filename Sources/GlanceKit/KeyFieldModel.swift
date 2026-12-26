@@ -11,10 +11,11 @@ public final class KeyFieldModel {
   public let provider: ProviderID
   public var keyInput = ""
   public var revealKey = false
-  /// A key is saved (known without reading it, so Settings never asks for the Keychain password on its own).
   public private(set) var hasSavedKey = false
-  /// The saved key's mask, once this run has read or saved the key; nil until then.
+  /// The saved key's mask; nil while macOS has to ask the user first.
   public private(set) var savedKeyMask: String?
+  /// A Glance signed with another certificate saved the key: `test` asks for it.
+  public private(set) var needsPermission = false
   public private(set) var check = CheckState.idle
   /// The saved key changed (saved or removed).
   @ObservationIgnored var onChange: (() -> Void)?
@@ -27,7 +28,8 @@ public final class KeyFieldModel {
 
   public func refresh() {
     hasSavedKey = store.exists()
-    savedKeyMask = hasSavedKey ? store.cachedValue().map(APIKey.masked) : nil
+    savedKeyMask = store.read().map(APIKey.masked)
+    needsPermission = store.needsPermission
   }
 
   public func save() {
@@ -52,14 +54,18 @@ public final class KeyFieldModel {
     onChange?()
   }
 
-  /// Tests the typed key if there is one, otherwise the saved key.
+  /// Tests the typed key if there is one, otherwise the saved key, which macOS may ask the user about.
   public func test() {
     let typed = APIKey.normalized(keyInput)
-    guard let key = typed.isEmpty ? store.read() : typed else {
-      check = .done(.failed("Paste a key first."))
+    let asked = needsPermission && typed.isEmpty
+    guard let key = typed.isEmpty ? store.read(asking: true) : typed else {
+      check = .done(.failed(asked ? "macOS didn't allow it. You can also paste the key again." : "Paste a key first."))
       return
     }
-    if typed.isEmpty { savedKeyMask = APIKey.masked(key) }
+    if asked {
+      refresh()
+      onChange?()
+    }
     check = .checking
     let provider = self.provider
     Task { check = .done(await Self.check(provider, key: key)) }

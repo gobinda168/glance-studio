@@ -19,13 +19,18 @@ public enum SecretFilter {
       #"\bxox[abpr]-[A-Za-z0-9-]{10,}"#,
       #"\b(?:sk|rk)_live_[A-Za-z0-9]{16,}"#,
       #"\bAIza[0-9A-Za-z_-]{35}"#,
-      #"-----BEGIN [A-Z ]*PRIVATE KEY-----"#,
+      // The whole key, not only its first line; one without its end, as far as it looks like one.
+      #"-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----|(?:\s*[A-Za-z0-9+/=]{40,})*)"#,
     ]
     let partial = [
       #"\b[A-Za-z_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API_KEY|APIKEY|ACCESS_KEY)[A-Za-z_]*=(?<value>'[^']*'|"[^"]*"|[^\s'"]+)"#,
       #"--password[= ](?<value>\S+)"#,
       #"\bmysql\b.*\s-p(?<value>\S+)"#,
       #"\b(?:Authorization|X-Api-Key)\s*:\s*(?<value>[^'"\n]+)"#,
+      // JSON: "api_key": "…"
+      #""[A-Za-z0-9_-]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|ACCESS_?KEY)[A-Za-z0-9_-]*"\s*:\s*"(?<value>[^"]{8,})""#,
+      // A password in a link: postgres://user:…@host
+      #"\b[a-z][a-z0-9+.-]{1,20}://[^\s/:@'"]*:(?<value>[^\s/@'"]+)@"#,
     ]
     func rule(_ pattern: String, partial: Bool) -> Rule {
       // The patterns are fixed above, so a bad one is a programming error caught by the tests.

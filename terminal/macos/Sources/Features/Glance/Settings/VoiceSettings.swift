@@ -303,8 +303,8 @@ struct VoicePreview: View {
     /// A cloud voice needs its key; Kokoro and the Mac voice need nothing.
     static func canPreview(_ model: SettingsModel) -> Bool {
         switch model.voiceProvider {
-        case .elevenLabs?: model.elevenLabsKey.hasSavedKey
-        case .miniMax?: model.miniMaxKey.hasSavedKey
+        case .elevenLabs?: model.elevenLabsKey.savedKeyMask != nil
+        case .miniMax?: model.miniMaxKey.savedKeyMask != nil
         case nil: true
         }
     }

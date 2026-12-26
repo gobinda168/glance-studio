@@ -47,14 +47,15 @@ public enum MCP {
     JSONValue.object(["jsonrpc": "2.0", "method": .string(method), "params": params]).text
   }
 
-  /// The client's version when Glance speaks it, else Glance's newest.
-  public static func initializeResult(clientVersion: String?, serverVersion: String) -> JSONValue {
+  /// The client's version when Glance speaks it, else Glance's newest. `memory`: the shared memory is on, and what to
+  /// do with it comes first.
+  public static func initializeResult(clientVersion: String?, serverVersion: String, memory: Bool = false) -> JSONValue {
     let version = clientVersion.flatMap { supportedVersions.contains($0) ? $0 : nil } ?? protocolVersion
     return [
       "protocolVersion": .string(version),
       "capabilities": ["tools": [:], "experimental": ["claude/channel": [:], "claude/channel/permission": [:]]],
       "serverInfo": ["name": "glance", "version": .string(serverVersion)],
-      "instructions": .string(instructions),
+      "instructions": .string((memory ? MemoryTools.instructions + "\n\n" : "") + instructions),
     ]
   }
 

@@ -2,7 +2,7 @@ import Foundation
 import GlanceCore
 import Network
 
-/// Receives Claude Code hook events from `hooks/notify.sh` on 127.0.0.1, and glance-replies' previews. The host app
+/// Receives Claude Code hook events from `hooks/notify.sh` on 127.0.0.1, and what glance-replies sends. The host app
 /// runs it for as long as it runs, so previews work with the overlay switched off.
 @MainActor
 public final class EventServer {
@@ -12,6 +12,8 @@ public final class EventServer {
   /// `POST /preview {"path": …}`: show that file over the window (glance-replies' image captions). False when no
   /// window can show it.
   public var onPreview: ((String) -> Bool)?
+  /// `POST /live`: what Claude is writing in a session (glance-replies).
+  public var onLive: ((LiveWords) -> Void)?
   /// Called if the port can't be bound (usually: Glance is already running).
   public var onFailure: ((Error) -> Void)?
   private var listener: NWListener?
@@ -70,6 +72,10 @@ public final class EventServer {
     case ("POST", "/preview"):
       guard let path = FilePreview.requestedPath(request.body) else { return (400, "Bad Request") }
       return onPreview?(path) == true ? (202, "Accepted") : (503, "Unavailable")
+    case ("POST", "/live"):
+      guard let words = try? JSONDecoder().decode(LiveWords.self, from: request.body) else { return (400, "Bad Request") }
+      onLive?(words)
+      return (202, "Accepted")
     case ("POST", "/event"):
       guard let event = try? JSONDecoder().decode(HookEvent.self, from: request.body) else { return (400, "Bad Request") }
       onEvent?(event)

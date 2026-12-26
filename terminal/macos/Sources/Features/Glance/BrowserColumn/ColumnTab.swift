@@ -1,3 +1,4 @@
+import AppKit
 import Combine
 import Foundation
 import GlanceCore
@@ -16,30 +17,48 @@ final class ColumnTab: ObservableObject, Identifiable {
     var nextRef = 1
     @Published private(set) var page: WebPage?
     @Published private(set) var state = WebViewState()
+    /// The file from this Mac it shows; a page from disk has a `page` too.
+    @Published private(set) var file: ColumnFile?
+    /// The address it was opened with, whatever the page did since.
+    private(set) var asked: URL?
+    weak var column: BrowserColumnModel?
     private var parked: URL?
 
     init(url: URL?) {
         parked = url
+        asked = url
         Self.made += 1
         number = Self.made
     }
 
     /// Where the tab is, or where it goes when it wakes; nil for a New Tab.
-    var url: URL? { page?.webView.url ?? parked }
+    var url: URL? { page?.webView.url ?? file?.url ?? parked }
 
     var title: String {
+        if let url, url.isFileURL { return url.lastPathComponent }
         if let title = page?.webView.title, !title.isEmpty { return title }
         return url.map(BrowserURL.displayHost) ?? "New Tab"
     }
 
     func wake() {
-        guard page == nil, let parked else { return }
+        guard page == nil, file == nil, let parked else { return }
         load(parked)
     }
 
     func load(_ url: URL) {
+        asked = url
+        let kind = url.isFileURL ? PanelFile(path: url.path) : nil
+        let folder = kind == nil ? nil : url.deletingLastPathComponent()
+        // A page from this Mac has no sign-ins, so it never shares a web view with the web.
+        if (kind != nil && kind != .web) || page?.folder != folder { drop() }
+        file = kind.map { ColumnFile(url, kind: $0) }
+        if let kind, kind != .web { return }
         if page == nil {
-            let made = WebPage()
+            let made = WebPage(folder: folder) { [weak self] url in
+                // A file the panel can't show is only pointed at: a page from anywhere must not start a program.
+                if url.isFileURL, PanelFile(path: url.path) == nil { return NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                self?.column?.open(url)
+            }
             // Claude can work here while another terminal tab is in front; WebKit's default stops such a page.
             made.webView.configuration.preferences.inactiveSchedulingPolicy = .throttle
             made.webView.setFrameSize(Self.offscreenSize)
@@ -51,8 +70,14 @@ final class ColumnTab: ObservableObject, Identifiable {
     }
 
     func sleep() {
+        guard page != nil || file != nil else { return }
+        parked = url
+        file = nil
+        drop()
+    }
+
+    private func drop() {
         guard let page else { return }
-        parked = page.webView.url ?? parked
         OffscreenPages.release(page.webView)
         page.capture.detach()
         page.close()

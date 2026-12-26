@@ -81,6 +81,8 @@ public enum PetScript {
   public enum Step: Equatable, Sendable {
     case say(String, PetMood?)
     case trick(PetTrick)
+
+    public var face: PetMood? { if case .say(_, let face) = self { face } else { nil } }
   }
 
   static let faces: [String: PetMood] = ["happy": .done, "laughing": .laughing, "love": .love, "surprised": .surprised, "curious": .curious, "sulky": .sulky]
@@ -153,5 +155,13 @@ public enum PetCommand: Equatable, Sendable {
       words.removeFirst(lead.count)
     }
     return tricks[words.joined(separator: " ")].map(PetCommand.trick)
+  }
+
+  /// Nothing more has to come after these words: a sentence with its mark, or something it does at once. A word or two may
+  /// only be how a question starts ("Hey.").
+  public static func isWhole(_ text: String, name: String) -> Bool {
+    if of(text, name: name) != nil { return true }
+    guard let mark = text.last, ".!?".contains(mark), !text.hasSuffix("..") else { return false }
+    return text.split(whereSeparator: \.isWhitespace).count >= 3
   }
 }

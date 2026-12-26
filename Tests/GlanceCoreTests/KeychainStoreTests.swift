@@ -57,6 +57,32 @@ import Testing
     #expect(store.read() == "sk_saved")
   }
 
+  /// An item no app may read without the user's OK, as after a change of certificate. No dialog may show here.
+  @Test func anItemMacOSWouldAskAboutReadsQuietlyAsLocked() throws {
+    defer { store.delete() }
+    let add = Process()
+    add.executableURL = URL(fileURLWithPath: "/usr/bin/security")
+    add.arguments = ["add-generic-password", "-s", store.service, "-a", store.account, "-w", "sk_other", "-T", ""]
+    try add.run()
+    add.waitUntilExit()
+    #expect(add.terminationStatus == 0)
+    #expect(store.exists())
+    #expect(store.read() == nil)
+    #expect(store.needsPermission)
+    // Pasting the key again makes the item this app's own.
+    #expect(store.save("sk_again"))
+    #expect(!store.needsPermission)
+    let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecReturnData as String: true,
+                                kSecAttrService as String: store.service, kSecAttrAccount as String: store.account]
+    var data: CFTypeRef?
+    #expect(SecItemCopyMatching(query as CFDictionary, &data) == errSecSuccess)
+    #expect((data as? Data) == Data("sk_again".utf8))
+  }
+
+  @Test func aMissingItemNeedsNoPermission() {
+    #expect(!store.needsPermission)
+  }
+
   @Test func providerItemsShareTheServiceAndUseTheProviderAccount() {
     #expect(KeychainStore.provider(.elevenLabs).service == KeychainStore.elevenLabs.service)
     #expect(KeychainStore.provider(.elevenLabs).account == KeychainStore.elevenLabs.account)

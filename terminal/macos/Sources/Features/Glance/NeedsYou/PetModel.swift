@@ -19,6 +19,8 @@ final class PetModel: ObservableObject {
 
     /// The trick under way.
     @Published var act: PetAct?
+    /// What the dragon does by itself just now. It keeps the face it has.
+    @Published var habit: PetHabitAct?
     /// In the user's hand, or thrown.
     @Published var stance: PetStance?
     @Published var feeling: PetMood?
@@ -62,6 +64,8 @@ final class PetModel: ObservableObject {
         var now = PetMoment(face: face, stance: stance ?? PetStance(), lips: lips, time: time ?? 0)
         if let act, let p, !reduceMotion {
             now.stance = act.trick.stance(at: p)
+        } else if let habit, !reduceMotion, stance == nil {
+            now.stance = habit.habit.stance(at: habit.part(at: date))
         } else if let lips, moves, stance == nil {
             // The whole of it talks: a small lift and nod with the louder sounds.
             let open = lips.height
@@ -87,6 +91,12 @@ struct PetChange: Equatable {
     let start: Double
     var seconds: Double { (1 - start) * PetGear.seconds(up: up) }
     func part(at date: Date) -> Double { min(start + max(date.timeIntervalSince(from), 0) / PetGear.seconds(up: up), 1) }
+}
+
+struct PetHabitAct: Equatable {
+    let habit: PetHabit
+    let from: Date
+    func part(at date: Date) -> Double { min(max(0, date.timeIntervalSince(from)) / habit.seconds, 1) }
 }
 
 struct PetAct: Equatable {

@@ -2,9 +2,11 @@
 //
 // - Replies: GitHub alerts become coloured callouts, task lists get checkboxes, ```mermaid fences become diagrams,
 //   `---` becomes a rule. Everything else (prose, lists, tables, code) stays Claude Code's own drawing.
+// - Short blocks: ```flow, ```options and ```suggest become boxes and arrows, cards and a list (short.js).
 // - File links: the files a reply names become `file://` links Studio opens in Razor on ⌘-click (links.js).
 // - Images: a picture pasted into the prompt shows above it while it's written, and under the message once sent
 //   (images.js). A thumbnail's caption opens the picture itself in Preview.
+// - Live: Studio's Hyperviz gets the reply's text while Claude writes it (live.js).
 // - Branch: the branch Claude is working on (and its worktree), as a coral chip at the start of the line under the
 //   prompt (branch.js).
 // - Ask: select text in a reply and ask about it in a pane beside the transcript (`/ask`, or the band's button); the
@@ -26,7 +28,9 @@ import {
   parseSize,
   recentDrops,
 } from './images.js'
+import { argumentOf, sendLive } from './live.js'
 import { absolutePath, fileURL, linkTargets, rewriteLinks, splitTarget } from './links.js'
+import { SHORT_BLOCKS, drawShort } from './short.js'
 import { renderMermaidASCII } from './vendor/mermaid-ascii.js'
 
 // Theme keys, so the colours follow the person's Claude Code theme (light or dark). In the default themes they land
@@ -155,8 +159,20 @@ export function register(on) {
       copy: (copied, press) => copyText($, copied, press?.surface),
       run: (command) => pressRun($, command),
       runState: (command) => runs.get(command.text)?.status ?? null,
+      choose: (name) => $.prompt.fill({ text: name, mode: 'replace' }),
     })
   })
+
+  // The same blocks where Claude Code draws the reply itself: nothing while one is written, its drawing once it's closed.
+  for (const language of SHORT_BLOCKS) {
+    on('ui.render', { component: 'CodeBlock', props: { language } }, async ($, e, next) => {
+      if (e.surface !== 'terminal') return next(e)
+      const elements = $.ui.resolve(e)
+      if (!e.props.isClosed) return elements.Box({ children: [] })
+      const choose = (name) => $.prompt.fill({ text: name, mode: 'replace' })
+      return drawShort(elements, language, e.props.source, (e.viewport?.columns ?? 100) - 4, choose) ?? next(e)
+    })
+  }
 
   on('ui.render', { component: 'Pane' }, async ($, e, next) => {
     if (e.requestId !== RUN_PANE) return next(e)
@@ -186,6 +202,34 @@ export function register(on) {
         ),
       ],
     })
+  })
+
+  on('turn.step', async function* ($, e, next) {
+    const stream = next(e)
+    // A subagent's words are not the reply.
+    if (e.agentId) return yield* stream
+    let text = ''
+    let call = null
+    for await (const chunk of stream) {
+      let words = null
+      if (chunk.kind === 'text') words = { step: e.index, text: (text += chunk.text), done: false }
+      if (chunk.kind === 'tool') {
+        call = { name: chunk.name, json: '' }
+        words = { step: e.index, text, done: false, tool: { name: call.name, input: {} } }
+      }
+      if (chunk.kind === 'input' && call !== null) {
+        const input = argumentOf((call.json += chunk.json))
+        if (input !== null) {
+          words = { step: e.index, text, done: false, tool: { name: call.name, input } }
+          call = null
+        }
+      }
+      postLive($, words)
+      yield chunk
+    }
+    const result = await stream.result
+    if (text !== '' && !result?.toolUses?.length) postLive($, { step: e.index, text, done: true })
+    return result
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
@@ -430,18 +474,27 @@ async function copyText($, text, surface) {
   await $.ui.toast(copied.isCopied ? `Copied ${lines} line${lines === 1 ? '' : 's'}` : `Couldn't copy: ${copied.reason}`)
 }
 
-// Shows a file in Quick Look over Studio's window (its local /preview), else in Quick Look's own panel.
-async function previewFile($, path) {
+// Tells Studio something over its local server; false when it isn't there to take it.
+async function tellStudio($, path, body) {
   const port = (await $.env.get('GLANCE_PORT')) || '47823'
-  const shown = await $.http
-    .fetch(`http://127.0.0.1:${port}/preview`, {
+  return $.http
+    .fetch(`http://127.0.0.1:${port}${path}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path }),
+      body: JSON.stringify(body),
     })
     .then((response) => response.status === 202)
     .catch(() => false)
-  if (!shown) await $.process.run(['sh', '-c', 'qlmanage -p "$1" >/dev/null 2>&1 &', 'sh', path])
+}
+
+// Not waited for: the reply goes on whatever Studio does.
+function postLive($, words) {
+  void sendLive(async (next) => tellStudio($, '/live', { session: await $.session.id(), ...next }), words)
+}
+
+// Shows a file in Quick Look over Studio's window, else in Quick Look's own panel.
+async function previewFile($, path) {
+  if (!(await tellStudio($, '/preview', { path }))) await $.process.run(['sh', '-c', 'qlmanage -p "$1" >/dev/null 2>&1 &', 'sh', path])
 }
 
 // Ask: open the pane on what was selected, the reply it lies in as the answer's context. A passage asked about before
@@ -834,7 +887,9 @@ function drawPart(elements, part, index, columns, actions) {
       })
     }
 
-    case 'code':
+    case 'code': {
+      const short = drawShort(elements, part.lang, part.source, columns - 4, actions.choose)
+      if (short) return Box({ key, flexDirection: 'column', children: [short] })
       // A label row (the language, and Copy) over the code, unframed so a selection copies clean lines too.
       return Box({
         key,
@@ -849,6 +904,7 @@ function drawPart(elements, part, index, columns, actions) {
           Code({ key: `${key}-code`, source: part.source, ...(part.lang ? { language: part.lang } : {}) }),
         ],
       })
+    }
 
     case 'quote':
       // Often a message Claude drafted for you: its markdown as written is what Copy takes.

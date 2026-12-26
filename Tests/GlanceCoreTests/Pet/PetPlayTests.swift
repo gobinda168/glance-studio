@@ -43,7 +43,7 @@ import Testing
   @Test func itHearsWhereTheUserStops() throws {
     let word: [(Double, Float)] = [(0.4, 0.08), (0.1, 0.004)]
     let said = try #require(listen([(1, 0.003)] + word + word + word + [(3, 0.004)]))
-    #expect(said.0 == .ended && said.1 > 3.3 && said.1 < 3.8)
+    #expect(said.0 == .ended && said.1 > 3.1 && said.1 < 3.5)
     // A pause for thought isn't the end.
     #expect(listen([(0.5, 0.003)] + word + [(0.7, 0.003)] + word) == nil)
     let nothing = try #require(listen([(10, 0.003)]))
@@ -54,10 +54,29 @@ import Testing
     // Earbuds give nothing at all for a second, and again whenever the user is quiet.
     let gated: [(Double, Float)] = [(0.4, 0.08), (0.1, 0)]
     let overBuds = try #require(listen([(1, 0)] + gated + gated + gated + [(10, 0)]))
-    #expect(overBuds.0 == .ended && overBuds.1 > 3.3 && overBuds.1 < 3.8)
+    #expect(overBuds.0 == .ended && overBuds.1 > 3.1 && overBuds.1 < 3.5)
     #expect(listen([(10, 0)])?.0 == .silence)
     // Someone who talks for long isn't cut off.
     #expect(listen(Array(repeating: word, count: 40).flatMap { $0 }) == nil)
+  }
+
+  @Test func aWholeSentenceEndsSooner() {
+    var ear = SpeechEnd(), time = 0.0
+    func hear(_ seconds: Double, _ level: Float) -> SpeechEnd.Event? {
+      for _ in 0..<Int((seconds / 0.05).rounded()) {
+        time += 0.05
+        if let event = ear.add(level, at: time) { return event }
+      }
+      return nil
+    }
+    #expect(hear(0.5, 0.003) == nil && !ear.isPausing)
+    #expect(hear(0.5, 0.08) == nil && !ear.isPausing)
+    #expect(hear(0.35, 0.003) == nil && ear.isPausing)
+    #expect(hear(0.2, 0.08) == nil && !ear.isPausing)
+    ear.isWhole = true
+    #expect(hear(0.4, 0.003) == nil && hear(0.2, 0.003) == .ended)
+    #expect(PetCommand.isWhole("What should I cook tonight?", name: "Pip") && PetCommand.isWhole("Bye.", name: "Pip"))
+    for part in ["Hey.", "What should I-", "I was thinking...", ""] { #expect(!PetCommand.isWhole(part, name: "Pip"), "\(part)") }
   }
 
   @Test func everyTrickStartsAndEndsAtRest() {

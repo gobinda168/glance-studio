@@ -36,6 +36,12 @@ public final class OrbAssistant: ObservableObject {
   private var isPet = false
   /// The pet's character was changed since the running `claude` started.
   private var stale = false
+  /// The answer being written, for the pet to say as it comes.
+  private var stream = SpokenStream()
+  /// The running `claude` is the quick one (`AssistantSession.arguments`).
+  private var isQuick = false
+  /// The quick one passed a question on: this conversation goes on with the full one.
+  private var needsAll = false
   /// Ends the `claude` once the conversation has gone idle (the next question starts a new one anyway).
   private var idleTimer: DispatchWorkItem?
 
@@ -61,12 +67,7 @@ public final class OrbAssistant: ObservableObject {
       }
       return false
     }
-    if stale { newConversation() }
-    // The pet was shown or hidden since: the same conversation, told who it is now.
-    if process != nil, isPet != (OrbChannelHub.shared.petTalk != nil) { end() }
-    // The conversation went idle while its `claude` lived on (a Mac asleep past the timer): start a new one.
-    if process != nil, let last = Prefs.orbAssistantLastUse,
-       Date().timeIntervalSince(last) >= AssistantSession.idleLimit { end() }
+    endOutdated()
     idleTimer?.cancel()
     idleTimer = nil
     exchanges.append(Exchange(asked: trimmed))
@@ -74,22 +75,58 @@ public final class OrbAssistant: ObservableObject {
     working = true
     problem = nil
     OrbChannelHub.shared.petTalk?.asked()
-    if process != nil {
-      write(trimmed)
-      return true
-    }
+    ask(trimmed)
+    return true
+  }
+
+  private func ask(_ text: String) {
+    if process != nil { return write(text) }
     ClaudeLocator.locate { [weak self] found in
       guard let self, self.working else { return }
+      // Started meanwhile, by `prepare`.
+      if self.process != nil { return self.write(text) }
       guard let found else { return self.fail("Claude Code isn't installed or isn't on PATH.") }
       do {
         try self.launch(found)
         Prefs.orbAssistantLastUse = Date()
-        self.write(trimmed)
+        self.write(text)
       } catch {
         self.fail("Couldn't start Claude Code: \(error.localizedDescription)")
       }
     }
-    return true
+  }
+
+  /// The user has started to talk: its `claude` starts now, not once the words are made out.
+  func prepare() {
+    guard !working else { return }
+    endOutdated()
+    guard process == nil else { return }
+    ClaudeLocator.locate { [weak self] found in
+      guard let self, let found, self.process == nil, !self.working else { return }
+      // A failure is told when there is a question.
+      guard (try? self.launch(found)) != nil else { return }
+      Prefs.orbAssistantLastUse = Date()
+      self.scheduleIdleEnd()
+    }
+  }
+
+  private func endOutdated() {
+    if stale { newConversation() }
+    // The pet was shown or hidden since: the same conversation, told who it is now.
+    if process != nil, isPet != (OrbChannelHub.shared.petTalk != nil) { end() }
+    // The conversation went idle while its `claude` lived on (a Mac asleep past the timer): start a new one.
+    if process != nil, let last = Prefs.orbAssistantLastUse,
+       Date().timeIntervalSince(last) >= AssistantSession.idleLimit { end() }
+  }
+
+  /// The quick one can't answer this: the same conversation goes on with the user's plugins and connectors.
+  private func handOver() {
+    guard working, let asked = exchanges.last?.asked else { return }
+    stopProcess()
+    needsAll = true
+    Prefs.orbAssistantLastUse = Date()
+    OrbChannelHub.shared.petTalk?.looking()
+    ask("You have every tool and connector now, so answer this yourself: \(asked)")
   }
 
   /// The user changed who the pet is, or what it knows: the next question starts a new conversation.
@@ -122,9 +159,14 @@ public final class OrbAssistant: ObservableObject {
     try fm.createDirectory(at: Self.folder, withIntermediateDirectories: true)
     isPet = OrbChannelHub.shared.petTalk != nil
     stale = false
+    stream = SpokenStream()
+    isQuick = isPet && !needsAll
     try Data(AssistantPrompt.claudeMD(isPet ? Prefs.petCharacter : nil).utf8).write(to: Self.folder.appendingPathComponent("CLAUDE.md"), options: .atomic)
     let config = Self.folder.appendingPathComponent("mcp.json")
     try Data(AssistantPrompt.mcpConfig(glancePath: glancePath).text.utf8).write(to: config, options: .atomic)
+    // A file, not an argument: what the pet knows about the user would show in `ps`.
+    let quick = Self.folder.appendingPathComponent("quick.md")
+    if isQuick { try Data(AssistantPrompt.quickPrompt(Prefs.petCharacter).utf8).write(to: quick, options: .atomic) }
     let saved = Prefs.orbAssistantSession
     let plan = AssistantSession.plan(saved: saved, lastUse: Prefs.orbAssistantLastUse,
                                      transcriptExists: saved.flatMap { ChatFeed.locate(id: $0) } != nil, now: Date(),
@@ -135,11 +177,14 @@ public final class OrbAssistant: ObservableObject {
     process.executableURL = URL(fileURLWithPath: found.executable)
     process.arguments = HumanizeStyle.apply(Prefs.responseStyle, body: Resources.humanizeBody,
                                             to: AssistantSession.arguments(id: plan.id, resume: plan.resume,
-                                                                           mcpConfigPath: config.path))
+                                                                           mcpConfigPath: config.path, streams: isPet,
+                                                                           quick: isQuick ? quick.path : nil))
     process.currentDirectoryURL = Self.folder
     var environment = ProcessInfo.processInfo.environment
     if let path = found.path { environment["PATH"] = path }
     environment["CLAUDECODE"] = nil
+    // The first reply waits for every plugin's server, and one slow one held it for 23 s. Nobody waits longer than this for it.
+    environment["MCP_TIMEOUT"] = environment["MCP_TIMEOUT"] ?? "6000"
     process.environment = environment
     let stdin = Pipe(), stdout = Pipe(), stderr = Pipe()
     // A write after Claude exits must fail, not kill the app with SIGPIPE.
@@ -189,10 +234,14 @@ public final class OrbAssistant: ObservableObject {
   /// Every turn ends with a `result` line (`ChatSession.outcome`): an error, or the answer (which may be empty).
   private func received(_ lines: [String]) {
     for line in lines {
+      if isPet, working { stream.add(line).forEach { OrbChannelHub.shared.petTalk?.saying($0) } }
       switch ChatSession.outcome(line: line) {
       case nil: continue
-      case .failed(let detail): fail(detail)
-      case .done: answered(AssistantReply.resultText(line: line) ?? "")
+      // Without the user's settings it may not be able to sign in, say; the full one can, or says why not.
+      case .failed(let detail): isQuick ? handOver() : fail(detail)
+      case .done:
+        let text = AssistantReply.resultText(line: line) ?? ""
+        if isQuick, AssistantReply.handsOver(text) { handOver() } else { answered(text) }
       }
     }
   }
@@ -269,6 +318,13 @@ public final class OrbAssistant: ObservableObject {
 
   /// Ends its `claude` (the orb channel or the assistant switch going off; the next question starts it again).
   public func end() {
+    stopProcess()
+    needsAll = false
+    if working { OrbChannelHub.shared.petTalk?.gaveUp() }
+    working = false
+  }
+
+  private func stopProcess() {
     idleTimer?.cancel()
     idleTimer = nil
     try? input?.close()
@@ -278,8 +334,6 @@ public final class OrbAssistant: ObservableObject {
       if process.isRunning { process.terminate() }
     }
     process = nil
-    if working { OrbChannelHub.shared.petTalk?.gaveUp() }
-    working = false
   }
 }
 

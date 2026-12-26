@@ -7,7 +7,8 @@ import SwiftUI
 /// The canvas's `.btn`: 30 pt tall (26 in the fixing strip), 8 pt corners. Primary is coral with dark text, secondary
 /// outlined, quiet borderless and muted. A busy button shows a spinner and takes no clicks.
 struct StudioButton: View {
-    enum Style { case primary, secondary, quiet }
+    /// `soft` stands on a chip, without an edge.
+    enum Style { case primary, secondary, soft, quiet }
 
     let title: String
     var icon: StudioIcons.Name?
@@ -28,7 +29,7 @@ struct StudioButton: View {
                     StudioIcon(icon, size: 14)
                 }
                 Text(title)
-                    .font(.studio(12, style == .primary ? .semibold : .medium))
+                    .font(.studio(style == .soft ? 12.5 : 12, style == .primary ? .semibold : .medium))
                     .lineLimit(1)
                 if let hint { Kbd(hint, onCoral: style == .primary) }
             }
@@ -53,7 +54,7 @@ struct StudioButton: View {
     private var foreground: Color {
         switch style {
         case .primary: StudioColors.onCoral
-        case .secondary: StudioColors.ink
+        case .secondary, .soft: StudioColors.ink
         case .quiet: hovering && enabled ? StudioColors.ink : StudioColors.muted
         }
     }
@@ -61,6 +62,7 @@ struct StudioButton: View {
     private var fill: Color {
         switch style {
         case .primary: hovering && enabled ? StudioColors.coralHover : StudioColors.coral
+        case .soft: hovering && enabled ? StudioColors.line3 : StudioColors.chip
         case .secondary, .quiet: hovering && enabled ? StudioColors.hover : .clear
         }
     }
@@ -272,31 +274,34 @@ struct SegmentedTabs<Value: Hashable>: View {
     let items: [SegmentItem<Value>]
     @Binding var selection: Value
     var fill = false
+    /// 28 high in all, for the top of the side panel.
+    var small = false
 
     var body: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: small ? 0 : 2) {
             ForEach(items) { item in
                 let selected = item.value == selection
                 Button { selection = item.value } label: {
                     HStack(spacing: 6) {
-                        Text(item.title).font(.studio(12, selected ? .semibold : .medium))
+                        Text(item.title).font(.studio(12, selected && !small ? .semibold : .medium))
                         if let count = item.count { Text("\(count)").font(.studioMono(11)) }
                     }
                     .foregroundStyle(selected ? StudioColors.ink : StudioColors.muted)
-                    .padding(.horizontal, 14)
+                    .padding(.horizontal, small ? 12 : 14)
                     .frame(maxWidth: fill ? .infinity : nil)
-                    .frame(height: 28)
-                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .frame(height: small ? 24 : 28)
+                    .background(RoundedRectangle(cornerRadius: small ? 6 : 7, style: .continuous)
                         .fill(selected ? StudioColors.solid : .clear)
-                        .shadow(color: .black.opacity(selected ? 0.18 : 0), radius: 1, y: 1))
+                        .strokeBorder(small && selected ? StudioColors.line3 : .clear, lineWidth: 1)
+                        .shadow(color: .black.opacity(selected && !small ? 0.18 : 0), radius: 1, y: 1))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(selected ? [.isSelected] : [])
             }
         }
-        .padding(3)
-        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(StudioColors.field))
+        .padding(small ? 2 : 3)
+        .background(RoundedRectangle(cornerRadius: small ? 8 : 9, style: .continuous).fill(StudioColors.field))
         .animation(.easeOut(duration: 0.24), value: selection)
     }
 }
@@ -358,11 +363,17 @@ struct InlineError: View {
 struct FlowRow: Layout {
     var spacing: CGFloat = 6
 
+    /// Its own size, or the row's width when that is less.
+    private static func size(_ view: LayoutSubview, in width: CGFloat) -> CGSize {
+        let size = view.sizeThatFits(.unspecified)
+        return size.width > width ? view.sizeThatFits(ProposedViewSize(width: width, height: nil)) : size
+    }
+
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = proposal.width ?? .infinity
         var x: CGFloat = 0, y: CGFloat = 0, line: CGFloat = 0, widest: CGFloat = 0
         for view in subviews {
-            let size = view.sizeThatFits(.unspecified)
+            let size = Self.size(view, in: width)
             if x > 0 && x + size.width > width {
                 x = 0
                 y += line + spacing
@@ -378,7 +389,7 @@ struct FlowRow: Layout {
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         var x = bounds.minX, y = bounds.minY, line: CGFloat = 0
         for view in subviews {
-            let size = view.sizeThatFits(.unspecified)
+            let size = Self.size(view, in: bounds.width)
             if x > bounds.minX && x + size.width > bounds.maxX {
                 x = bounds.minX
                 y += line + spacing

@@ -219,7 +219,7 @@ public final class SettingsModel {
   private func loadVoices(_ id: ProviderID) {
     guard let key = SpeechProviders.key(for: id) else {
       voices = [Prefs.voice(for: id)]
-      voicesState = .failed("Add your \(id.displayName) key to load its voices.")
+      voicesState = .failed(SpeechProviders.permissionNotice(id) ?? "Add your \(id.displayName) key to load its voices.")
       usageText = nil
       return
     }

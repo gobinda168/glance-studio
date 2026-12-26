@@ -59,11 +59,20 @@ public enum Blocks {
         i = end
       } else if isListItem(line) {
         var end = i + 1
+        // Code inside an item keeps its blank lines, and lines that look like items.
+        var fence: String?
         while end < lines.count {
           let next = lines[end]
-          if isListItem(next) || (next.first == " " || next.first == "\t") && !next.trimmingCharacters(in: .whitespaces).isEmpty {
+          let words = next.trimmingCharacters(in: .whitespaces)
+          if let open = fence {
+            if closesFence(next, open) { fence = nil }
             end += 1
-          } else if next.trimmingCharacters(in: .whitespaces).isEmpty, end + 1 < lines.count, isListItem(lines[end + 1]) {
+          } else if isListItem(next) {
+            end += 1
+          } else if (next.first == " " || next.first == "\t"), !words.isEmpty {
+            fence = fenceMarker(words)
+            end += 1
+          } else if words.isEmpty, end + 1 < lines.count, isListItem(lines[end + 1]) || isIndented(lines[end + 1]) {
             end += 1
           } else {
             break
@@ -81,14 +90,14 @@ public enum Blocks {
     return blocks
   }
 
-  private static func fenceMarker(_ trimmed: String) -> String? {
+  static func fenceMarker(_ trimmed: String) -> String? {
     for char in ["`", "~"] where trimmed.hasPrefix(String(repeating: char, count: 3)) {
       return String(trimmed.prefix { String($0) == char })
     }
     return nil
   }
 
-  private static func closesFence(_ line: String, _ fence: String) -> Bool {
+  static func closesFence(_ line: String, _ fence: String) -> Bool {
     let trimmed = line.trimmingCharacters(in: .whitespaces)
     return trimmed.hasPrefix(fence) && trimmed.allSatisfy { String($0) == String(fence.first!) }
   }
@@ -113,7 +122,12 @@ public enum Blocks {
     return (rest.first == "." || rest.first == ")") && rest.dropFirst().first == " "
   }
 
-  private static func startsParagraphContinuation(_ line: String) -> Bool {
+  /// Under a list item's text, so part of the item.
+  private static func isIndented(_ line: String) -> Bool {
+    line.hasPrefix("  ") && !line.trimmingCharacters(in: .whitespaces).isEmpty
+  }
+
+  static func startsParagraphContinuation(_ line: String) -> Bool {
     let trimmed = line.trimmingCharacters(in: .whitespaces)
     return !trimmed.isEmpty && fenceMarker(trimmed) == nil && !isHeading(trimmed) && !isRule(trimmed)
       && !trimmed.hasPrefix("|") && !trimmed.hasPrefix(">") && !isListItem(line)

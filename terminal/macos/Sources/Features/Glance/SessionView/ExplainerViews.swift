@@ -13,30 +13,29 @@ private struct ReplyActionStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.studio(12.5, .medium))
+            .font(.studio(12.5, prominent ? .medium : .regular))
             .foregroundStyle(prominent ? StudioColors.coralInk : hovering ? StudioColors.ink : StudioColors.muted)
-            .padding(.horizontal, 9).frame(height: 28)
-            .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
+            .padding(.horizontal, 8).frame(height: 28)
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
                 .fill(hovering ? (prominent ? StudioColors.selection : StudioColors.hover) : Color.clear))
             .contentShape(Rectangle())
             .onHover { hovering = $0 }
     }
 }
 
-/// Copy, Listen and, with the feature on, Explain: under the last prose of each finished turn.
+/// Copy and, with the feature on, Explain: under the last prose of each finished turn. Listen stands at its top.
 struct ReplyActions: View {
     let id: String
     let markdown: String
     var explainers: ExplainerModel?
-    @ObservedObject private var voice = ReplyVoice.shared
+    /// The reply is finished. Their room is kept until then.
+    var ready = true
     @State private var copied = false
     /// Bumped on each copy, so an older "Copied" reset can't clear a newer one.
     @State private var copyCount = 0
 
-    private var reading: Bool { voice.speaking == id }
-
     var body: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 4) {
             Button {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(markdown, forType: .string)
@@ -52,27 +51,21 @@ struct ReplyActions: View {
             }
             .buttonStyle(ReplyActionStyle())
             .help("Copy this reply as markdown")
-            Button { voice.toggle(id: id, markdown: markdown) } label: {
-                HStack(spacing: 6) {
-                    StudioIcon(reading ? .pause : .speaker, size: 13)
-                    Text(reading ? "Stop" : "Listen")
-                }
-            }
-            .buttonStyle(ReplyActionStyle())
-            .help(reading ? "Stop reading this reply" : "Read this reply aloud")
             if let explainers {
                 Button { explainers.explain(id) } label: {
                     HStack(spacing: 6) {
-                        StudioIcon(.play, size: 13)
+                        StudioIcon(.sparkle, size: 13)
                         Text("Explain")
                     }
                 }
-                .buttonStyle(ReplyActionStyle(prominent: true))
+                .buttonStyle(ReplyActionStyle())
                 .help("Turn this reply into a page with pictures and voice")
             }
             Spacer(minLength: 0)
         }
-        .padding(.leading, -9)
+        .padding(.leading, -8).padding(.top, 12)
+        .opacity(ready ? 1 : 0).allowsHitTesting(ready).accessibilityHidden(!ready)
+        .animation(.easeOut(duration: 0.16), value: ready)
     }
 }
 
@@ -81,6 +74,9 @@ struct ExplainableReply<Prose: View>: View {
     let id: String
     let markdown: String
     @ObservedObject var explainers: ExplainerModel
+    var ready = true
+    /// An unfinished reply can't be explained.
+    var canExplain = true
     @ViewBuilder let prose: () -> Prose
 
     var body: some View {
@@ -109,7 +105,7 @@ struct ExplainableReply<Prose: View>: View {
                     if case .ready = state, explainers.chosen[id] == false {
                         ReplyActions(id: id, markdown: markdown)
                     } else {
-                        ReplyActions(id: id, markdown: markdown, explainers: explainers)
+                        ReplyActions(id: id, markdown: markdown, explainers: canExplain ? explainers : nil, ready: ready)
                     }
                 }
             }

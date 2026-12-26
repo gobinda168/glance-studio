@@ -148,7 +148,7 @@ struct NeedsYouPanelView: View {
         if let prompt = item.prompt {
             question(BoardModel.promptTitle(prompt))
             if model.way == .dialog, let plan = BoardPromptGuard.plan(prompt) {
-                GlanceMarkdown(markdown: plan, size: 12.5, lineSpacing: 4) { _ in }.padding(.top, 8)
+                GlanceMarkdown(markdown: plan, size: 12.5, lineSpacing: 4, open: nil).padding(.top, 8)
             } else if !prompt.screen.detail.isEmpty {
                 BoardPromptDetail(prompt: prompt).id(prompt.call.id).padding(.top, 8)
             }
@@ -312,7 +312,7 @@ struct NeedsYouMessage: View {
 
     var body: some View {
         ScrollView {
-            GlanceMarkdown(markdown: text, size: 12.5, lineSpacing: 4) { _ in }
+            GlanceMarkdown(markdown: text, size: 12.5, lineSpacing: 4, open: nil)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
         }
         .defaultScrollAnchor(.bottom)

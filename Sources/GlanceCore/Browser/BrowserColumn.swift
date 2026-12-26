@@ -67,12 +67,12 @@ public struct BrowserColumnSaved: Codable, Equatable, Sendable {
   public var urls: [String?]
   public var selected: Int
 
-  /// Only http(s) addresses are kept (anything else comes back as a New Tab), at most 20 tabs, the selection in range.
+  /// Only http(s) addresses and the files the column shows are kept (anything else comes back as a New Tab), at most 20
+  /// tabs, the selection in range.
   /// nil when a closed column has nothing worth bringing back.
   public static func make(open: Bool, width: Double?, urls: [URL?], selected: Int) -> BrowserColumnSaved? {
     let kept = urls.prefix(maxTabs).map { url -> String? in
-      guard let url, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return nil }
-      return url.absoluteString
+      url.flatMap { comesBack($0) ? $0.absoluteString : nil }
     }
     guard open || kept.contains(where: { $0 != nil }) else { return nil }
     let list = kept.isEmpty ? [nil] : Array(kept)
@@ -88,13 +88,16 @@ public struct BrowserColumnSaved: Codable, Equatable, Sendable {
     return [heir: shared]
   }
 
-  /// Each tab's address as restored: a value that isn't an http(s) URL becomes a New Tab.
+  private static func comesBack(_ url: URL) -> Bool {
+    if url.isFileURL { return PanelFile(path: url.path) != nil }
+    return ["http", "https"].contains(url.scheme?.lowercased()) && url.host != nil
+  }
+
+  /// Each tab's address as restored: a value of another kind becomes a New Tab.
   public var restoredURLs: [URL?] {
     let list = urls.isEmpty ? [nil] : urls
     return list.prefix(Self.maxTabs).map { text in
-      guard let text, let url = URL(string: text), let scheme = url.scheme?.lowercased(),
-            scheme == "http" || scheme == "https", url.host != nil else { return nil }
-      return url
+      text.flatMap(URL.init(string:)).flatMap { Self.comesBack($0) ? $0 : nil }
     }
   }
 

@@ -24,8 +24,10 @@ struct SessionTimelineView: View {
 
     /// The bottom of the content is within reach, so new rows keep it in view; otherwise "Jump to latest" shows.
     @State private var atBottom = true
+    @State private var place = ReadingPlace()
+    @State private var viewport: CGFloat = 0
 
-    private static let bottomID = "live"
+    private static let bottomID = "live", newestID = "newest"
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -34,11 +36,25 @@ struct SessionTimelineView: View {
                     if model.timeline.truncated {
                         Text("Earlier messages aren't shown (large transcript)")
                             .font(.studio(11.5)).foregroundStyle(StudioColors.muted)
-                            .padding(.bottom, 12)
+                            .padding(.top, calm ? 24 : 0).padding(.bottom, 12)
                     }
                     let media = mediaByBlock
                     if calm {
-                        calmPage(media.after, ctx: context, proxy: proxy)
+                        let page = model.calm
+                        if page.newest > 0, !model.timeline.truncated { Color.clear.frame(height: 24) }
+                        calmItems(page.items[..<page.newest], media.after, ctx: context)
+                        // As tall as the view, so the newest question can stand at its top with the earlier ones above.
+                        // shortcut: an opened turn's steps are all drawn at once; a lazy stack here if long ones stutter.
+                        VStack(alignment: .leading, spacing: 0) {
+                            calmItems(page.items[page.newest...], media.after, ctx: context)
+                            if StudioFeatures.shared.tasksOn, let session = model.link?.sessionID {
+                                SuggestedUnderReply(session: session, since: page.since, window: model.controller?.window).id(session)
+                            }
+                            ending
+                        }
+                        .padding(.top, 24)
+                        .frame(maxWidth: .infinity, minHeight: max(0, viewport - 24), alignment: .topLeading)
+                        .id(Self.newestID)
                     } else {
                         ForEach(media.first, id: \.capture.id) { TimelineMediaRow(capture: $0.capture, url: proof.mediaURL($0.capture)) }
                         let fold = explainers.fold(blocks: model.blocks)
@@ -49,25 +65,19 @@ struct SessionTimelineView: View {
                             }
                             mediaRows(media.after[block.id])
                         }
+                        ending
                     }
-                    if let prompt = model.prompt {
-                        PromptCardView(prompt: prompt, answered: model.answeredCall == prompt.call.id,
-                                       answer: { model.answer($0) }, showTerminal: { model.showTerminal() }, model: model)
-                            .id(prompt.call.id)
-                            .padding(.top, 20)
-                    }
-                    if let reply = model.liveReply, model.prompt == nil { LiveReplyRow(text: reply) }
-                    TimelineLiveLine(live: model.timeline.live, waiting: model.prompt != nil, writing: model.liveReply != nil || calmNow != nil)
-                        .padding(.top, 18)
-                        .frame(minHeight: 24, alignment: .leading)
-                        .id(Self.bottomID)
                 }
-                .padding(.vertical, 24)
+                .padding(.top, calm ? 0 : 24).padding(.bottom, 24)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             // The calm page is read from its question down; the full timeline is followed at its end.
-            .defaultScrollAnchor(calm ? .top : .bottom)
-            .scrollIndicators(.hidden)
+            .defaultScrollAnchor(.bottom)
+            .defaultScrollAnchor(calm ? .top : .bottom, for: .sizeChanges)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewport = $0 }
+            .onAppear { if calm { proxy.scrollTo(Self.newestID, anchor: .top) } }
+            // `.hidden` still shows the bar with a mouse connected.
+            .scrollIndicators(.never)
             .onScrollGeometryChange(for: ScrollMetrics.self) { geometry in
                 ScrollMetrics(content: geometry.contentSize.height, visibleMaxY: geometry.visibleRect.maxY,
                               container: geometry.containerSize.height)
@@ -77,7 +87,7 @@ struct SessionTimelineView: View {
                 if Date() < explainers.followPausedUntil {
                     // A new explainer is on screen: its top stays in view while it takes its height.
                     atBottom = false
-                } else if calm {
+                } else if calm || place.isHolding {
                     if new.isNearBottom != atBottom { atBottom = new.isNearBottom }
                 } else if old.isNearBottom, old.content != new.content || old.container != new.container {
                     proxy.scrollTo(Self.bottomID, anchor: .bottom)
@@ -86,26 +96,26 @@ struct SessionTimelineView: View {
                     atBottom = new.isNearBottom
                 }
             }
+            .besidePanel(model.controller?.surfaceTree.first { $0.id == model.surface }?.browser, place: place, proxy: proxy)
             .onChange(of: model.blocks.count) { followIfAtBottom(proxy) }
             .onChange(of: model.timeline.live) { followIfAtBottom(proxy) }
+            .onChange(of: model.live) { followIfAtBottom(proxy) }
             .onChange(of: model.prompt?.call.id) {
-                if calm, let call = model.prompt?.call.id { proxy.scrollTo(call, anchor: .bottom) } else { followIfAtBottom(proxy) }
+                if calm, model.prompt != nil { proxy.scrollTo(Self.newestID, anchor: .bottom) } else { followIfAtBottom(proxy) }
             }
             .onChange(of: model.calm.ask) {
-                // A new question starts at the top, under the line of the earlier ones.
-                guard calm, let first = model.calm.items.first else { return }
-                if case .earlier = first { proxy.scrollTo(first.id, anchor: .top) } else if let ask = model.calm.ask { proxy.scrollTo(ask, anchor: .top) }
+                if calm { proxy.scrollTo(Self.newestID, anchor: .top) }
             }
             .onChange(of: explainers.scrollRequest) {
                 guard let reply = explainers.scrollRequest?.reply else { return }
                 atBottom = false
-                proxy.scrollTo(reply, anchor: .top)
+                proxy.scrollTo(calm ? model.calm.item(ofReply: reply) ?? reply : reply, anchor: .top)
             }
             .overlay(alignment: .bottom) {
               VStack(spacing: 8) {
                 if !atBottom {
                     Button {
-                        proxy.scrollTo(Self.bottomID, anchor: .bottom)
+                        proxy.scrollTo(calm ? Self.newestID : Self.bottomID, anchor: .bottom)
                         atBottom = true
                     } label: {
                         HStack(spacing: 6) {
@@ -130,44 +140,56 @@ struct SessionTimelineView: View {
         }
     }
 
-    // MARK: The calm page
-
-    @ViewBuilder private func calmPage(_ media: [String: [TimelineLayout.MediaPlacement]], ctx: TimelineContext, proxy: ScrollViewProxy) -> some View {
-        let page = model.calm
-        ForEach(page.items) { item in
-            switch item {
-            case .earlier(let count):
-                CalmEarlierButton(count: count) {
-                    model.showEarlier()
-                    // The ones just above the newest question, not the first of the session.
-                    if let ask = page.ask { DispatchQueue.main.async { proxy.scrollTo(ask, anchor: .bottom) } }
-                }
-            case .block(let block):
-                TimelineBlockView(block: block, ctx: ctx).id(block.id)
-                if block.id == page.ask { CalmProgress(steps: model.progress) }
-                mediaRows(media[block.id])
-                if block.id == page.reply, let session = proof.record?.session {
-                    CalmPictures(pictures: CalmTurns.pictures(proof.record?.captures ?? [], since: page.since), session: session)
-                }
-            case .steps(let steps):
-                // Opened, its blocks bring their own clips.
-                if !steps.open { ForEach(steps.blocks, id: \.self) { mediaRows(media[$0]) } }
-                CalmStepsLine(steps: steps, live: steps.key == calmNow ? model.timeline.live : nil) { model.toggleSteps(steps.key) }
-            }
+    /// What Claude asks for, and what it does now.
+    @ViewBuilder private var ending: some View {
+        if let prompt = model.prompt {
+            PromptCardView(prompt: prompt, answered: model.answeredCall == prompt.call.id,
+                           answer: { model.answer($0) }, showTerminal: { model.showTerminal() }, model: model)
+                .id(prompt.call.id)
+                .padding(.top, 20)
         }
-        if StudioFeatures.shared.tasksOn, let session = model.link?.sessionID {
-            SuggestedUnderReply(session: session, since: page.since, window: model.controller?.window).id(session)
+        if calm, model.calm.items.contains(where: { if case .work(let work) = $0 { work.live } else { false } }) {
+            // The work line says it, at the top of the turn.
+            Color.clear.frame(height: 1).id(Self.bottomID)
+        } else {
+            if !calm, let text = model.live?.text {
+                GlanceMarkdown(markdown: text, size: 15, lineSpacing: 4, reading: true, root: context.root, fades: true, open: context.open)
+                    .padding(.vertical, 12)
+            }
+            TimelineLiveLine(live: model.timeline.live, waiting: model.prompt != nil, writing: model.live != nil)
+                .padding(.top, 18)
+                .frame(minHeight: 24, alignment: .leading)
+                .id(Self.bottomID)
         }
     }
 
-    /// The steps line that says what Claude does now: the newest turn's, while it works.
-    private var calmNow: String? {
-        guard calm, model.timeline.live.working, model.prompt == nil, model.liveReply == nil,
-              case .steps(let steps)? = model.calm.items.last(where: { if case .steps = $0 { true } else { false } }) else { return nil }
-        // Work before the newest question isn't what it does now.
-        guard let line = model.calm.items.firstIndex(where: { $0.id == "steps-" + steps.key }) else { return nil }
-        let ask = model.calm.ask.flatMap { ask in model.calm.items.firstIndex { $0.id == ask } } ?? -1
-        return line > ask ? steps.key : nil
+    // MARK: The calm page
+
+    private func calmItems(_ items: ArraySlice<CalmTurns.Item>, _ media: [String: [TimelineLayout.MediaPlacement]], ctx: TimelineContext) -> some View {
+        let page = model.calm
+        return ForEach(items) { item in
+            switch item {
+            case .block(let block):
+                TimelineBlockView(block: block, ctx: ctx).id(block.id)
+                mediaRows(media[block.id])
+            case .work(let work):
+                WorkLine(work: work, now: work.live ? workNow : nil) { model.toggleSteps(work.key) }
+            case .answer(let work, let row):
+                // Opened, the steps bring their own clips.
+                let clips = ((work.open ? [] : work.blocks) + [row?.id].compactMap { $0 }).flatMap { media[$0] ?? [] }
+                CalmAnswer(work: work, row: row, live: work.live ? model.live : nil, ctx: ctx) {
+                    if row?.id == page.reply, let session = proof.record?.session {
+                        CalmPictures(pictures: CalmTurns.pictures(proof.record?.captures ?? [], since: page.since), session: session)
+                    }
+                    if !clips.isEmpty { VStack(alignment: .leading, spacing: 0) { mediaRows(clips) }.padding(.top, 16) }
+                }
+            }
+        }
+    }
+
+    /// What the running tool's words don't say.
+    private var workNow: String? {
+        model.prompt != nil ? "Waiting for you" : model.live?.isAnswer == true ? "Writing the answer" : nil
     }
 
     @ViewBuilder private func mediaRows(_ rows: [TimelineLayout.MediaPlacement]?) -> some View {
@@ -226,26 +248,51 @@ struct SessionTimelineView: View {
             })
     }
 
-    /// A link in Claude's prose: a pull request or issue stays in Studio, a web page opens in the Glance browser, a
-    /// file path in Razor (or Quick Look for pictures and documents).
+    /// A link in Claude's prose: a pull request or issue (`#12` too) stays in Studio, a web page opens in the Glance
+    /// browser, a file path in Razor (or Quick Look for pictures and documents), a folder in Finder.
     @MainActor static func openLink(_ url: URL, window: NSWindow?, directory: String?, terminal: UUID? = nil) {
         let window = window ?? NSApp.keyWindow
         let text = url.absoluteString
-        if let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
-            // The session's own browser is open: web pages load there, beside it.
-            if case .browser(let page) = AutomationLinks.route(text), BrowserColumn.isEnabled,
-               let tree = BrowserColumn.controller(window)?.surfaceTree,
-               let view = tree.first(where: { $0.id == terminal }), view.browser.isOpen {
-                BrowserColumn.open(page, from: view)
-                return
+        let scheme = url.scheme?.lowercased()
+        if scheme == "http" || scheme == "https" {
+            switch AutomationLinks.route(text) {
+            case .pullRequest, .slack: AutomationLinkOpener.open(text, from: window)
+            // GitHub's other pages too: `route` refuses them to an automation, but here the user clicked.
+            default: openPage(url, window: window, terminal: terminal)
             }
-            if case .browser(let page) = AutomationLinks.route(text), StudioFeatures.shared.isOn(.browser),
-               BrowserTabController.open(url: page, from: window) != nil { return }
-            AutomationLinkOpener.open(text, from: window)
-            return
+        } else if case .number(let number) = PullRequestLinks.target(url, repository: "") {
+            guard let directory else { return NSSound.beep() }
+            Task { [weak window] in
+                let repository = await Task.detached { RepositoryFoldersModel.remotes(of: directory)?.first }.value
+                guard let repository else { return NSSound.beep() }
+                PullRequestWindowController.open(repository: repository, number: number, root: directory, from: window)
+            }
+        } else if scheme == "mailto" {
+            NSWorkspace.shared.open(url)
+        } else {
+            // A link's path is percent-encoded; `PathLinks` decodes a file URL's itself.
+            let path = url.isFileURL ? text : text.removingPercentEncoding ?? text
+            if let view = side(window, terminal), GlanceEditorHost.openBeside(path, relativeTo: directory, terminal: view) { return }
+            if let window, GlanceEditorHost.openFromPane(path, from: window, directory: directory) { return }
+            guard let found = PathLinks.resolve(PathLinks.parse(path).path, relativeTo: directory),
+                  FileManager.default.fileExists(atPath: found) else { return NSSound.beep() }
+            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: found)])
         }
-        guard let window else { return }
-        _ = GlanceEditorHost.openFromPane(text, from: window, directory: directory)
+    }
+
+    /// The terminal whose side panel a click opens in; nil where there is none.
+    @MainActor private static func side(_ window: NSWindow?, _ terminal: UUID?) -> Ghostty.SurfaceView? {
+        guard BrowserColumn.isEnabled else { return nil }
+        return BrowserColumn.controller(window)?.surfaceTree.first { $0.id == terminal }
+    }
+
+    @MainActor private static func openPage(_ url: URL, window: NSWindow?, terminal: UUID?) {
+        // Beside the session it was clicked in.
+        if let view = side(window, terminal) {
+            BrowserColumn.open(url, from: view)
+        } else if !StudioFeatures.shared.isOn(.browser) || BrowserTabController.open(url: url, from: window) == nil {
+            NSWorkspace.shared.open(url)
+        }
     }
 }
 
@@ -505,7 +552,7 @@ private struct UserRow: View {
                 if let context = parts.context { RecapContextRow(context: context) }
                 if !parts.typed.isEmpty {
                     Text(parts.typed)
-                        .font(.studio(calm ? 13.5 : 15)).lineSpacing(calm ? 5 : 9).foregroundStyle(calm ? StudioColors.body : StudioColors.ink)
+                        .font(.studio(calm ? 13.5 : 15)).lineSpacing(calm ? 3 : 9).foregroundStyle(calm ? StudioColors.body : StudioColors.ink)
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
                 }
@@ -516,14 +563,14 @@ private struct UserRow: View {
                 }
             }
             .frame(maxWidth: calm ? nil : .infinity, alignment: .leading)
-            .padding(.horizontal, calm ? 14 : 16).padding(.vertical, calm ? 10 : 12)
+            .padding(.horizontal, calm ? 14 : 16).padding(.vertical, calm ? 11 : 12)
             .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(StudioColors.card))
             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(calm ? .clear : StudioColors.line, lineWidth: 1))
             .help(calm ? caption : "")
         }
         .frame(maxWidth: calm ? 580 : .infinity, alignment: calm ? .trailing : .leading)
         .frame(maxWidth: .infinity, alignment: .trailing)
-        .padding(.top, 24).padding(.bottom, calm ? 12 : 4)
+        .padding(.top, 24).padding(.bottom, calm ? 24 : 4)
         .accessibilityElement(children: .contain)
     }
 
@@ -543,51 +590,153 @@ private struct ProseRow: View {
     let id: String
     let markdown: String
     let ctx: TimelineContext
-    @State private var media: [String] = []
-    /// Whether the text says tests pass; read once per text, off the main thread.
-    @State private var claimsPass = false
-
-    private var prose: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if ctx.nested {
-                GlanceMarkdown(markdown: markdown, size: 15, open: ctx.open)
-            } else {
-                GlanceMarkdown(markdown: markdown, size: 15.5, lineSpacing: 5, reading: true,
-                               headline: ctx.calm && ctx.finishedReplies.contains(id), hidesSuggestions: ctx.calm && StudioFeatures.shared.tasksOn,
-                               choose: ctx.choiceReply == id ? ctx.choose : nil, open: ctx.open)
-            }
-            ForEach(media, id: \.self) { MediaView(path: $0) }
-            if claimsPass, ctx.setupExists, !ctx.hasPassingRun { ProofClaimFlag() }
-        }
-    }
 
     var body: some View {
         Group {
-            if !ctx.nested, ctx.finishedReplies.contains(id) {
-                if let explainers = ctx.explainers {
-                    ExplainableReply(id: id, markdown: markdown, explainers: explainers) { prose }
-                } else {
-                    VStack(alignment: .leading, spacing: 8) {
-                        prose
-                        ReplyActions(id: id, markdown: markdown)
-                    }
+            if ctx.nested {
+                VStack(alignment: .leading, spacing: 0) {
+                    GlanceMarkdown(markdown: markdown, size: 15, open: ctx.open)
+                    ReplyExtras(markdown: markdown, ctx: ctx)
                 }
+            } else if ctx.finishedReplies.contains(id) {
+                FinishedReply(id: id, markdown: markdown, ctx: ctx)
             } else {
-                prose
+                VStack(alignment: .leading, spacing: 0) {
+                    ReplyProse(id: id, markdown: markdown, ctx: ctx)
+                    ReplyExtras(markdown: markdown, ctx: ctx)
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 12)
+    }
+}
+
+/// A reply with Copy and Explain under it, or its explainer in its place.
+private struct FinishedReply<Extras: View>: View {
+    let id: String
+    let markdown: String
+    let ctx: TimelineContext
+    /// On the calm page a short first paragraph stands out.
+    var headline = false
+    /// Claude still writes it.
+    var isLive = false
+    /// It ended its turn; an interrupted one can only be copied.
+    var isWhole = true
+    @ViewBuilder var extras: Extras
+
+    var body: some View {
+        if let explainers = ctx.explainers {
+            ExplainableReply(id: id, markdown: markdown, explainers: explainers, ready: !isLive, canExplain: isLive || isWhole) { prose }
+        } else {
+            VStack(alignment: .leading, spacing: 8) {
+                prose
+                ReplyActions(id: id, markdown: markdown, ready: !isLive)
+            }
+        }
+    }
+
+    private var prose: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ReplyProse(id: id, markdown: markdown, ctx: ctx, headline: headline, listens: true, isLive: isLive)
+            if !isLive {
+                ReplyExtras(markdown: markdown, ctx: ctx)
+                extras
+            }
+        }
+    }
+}
+
+private extension FinishedReply where Extras == EmptyView {
+    init(id: String, markdown: String, ctx: TimelineContext) {
+        self.init(id: id, markdown: markdown, ctx: ctx) { EmptyView() }
+    }
+}
+
+/// Claude's words in the reading style; the part Listen reads is lit.
+private struct ReplyProse: View {
+    let id: String
+    let markdown: String
+    let ctx: TimelineContext
+    var headline = false
+    var listens = false
+    var isLive = false
+    @ObservedObject private var voice = ReplyVoice.shared
+
+    var body: some View {
+        GlanceMarkdown(markdown: markdown, size: 15, lineSpacing: 4, reading: true, headline: headline, root: ctx.root,
+                       listen: listens ? ListenButton(id: id, markdown: markdown, ready: !isLive) : nil,
+                       lit: voice.speaking == id && !id.isEmpty ? voice.part : nil, fades: isLive,
+                       hidesSuggestions: ctx.calm && StudioFeatures.shared.tasksOn,
+                       choose: ctx.choiceReply == id ? ctx.choose : nil, open: ctx.open)
+    }
+}
+
+/// Under a reply: the pictures, sounds and videos its text names without a line of their own, and a claim no run backs.
+private struct ReplyExtras: View {
+    let markdown: String
+    let ctx: TimelineContext
+    @State private var media: [String] = []
+    /// Whether the text says tests pass; read once per text, off the main thread.
+    @State private var claimsPass = false
+
+    var body: some View {
+        let pictures = media.filter { MediaLinks.kind(of: $0) == .image }
+        VStack(alignment: .leading, spacing: 24) {
+            ForEach(pictures, id: \.self) { MediaView(path: $0) }
+            ForEach([ReplyFile.Kind.sound, .video], id: \.self) { kind in
+                let files = media.filter { ReplyFile.kind(ofPath: $0) == kind }
+                if !files.isEmpty {
+                    ReplyFilesView(files: files.enumerated().map { ($0.offset, ReplyFile(label: "", path: $0.element, note: "", kind: kind)) }, root: ctx.root)
+                }
+            }
+            if claimsPass, ctx.setupExists, !ctx.hasPassingRun { ProofClaimFlag() }
+        }
+        .padding(.top, media.isEmpty && !(claimsPass && ctx.setupExists && !ctx.hasPassingRun) ? 0 : 20)
+        // Before the first draw, so that nothing under it moves.
+        .onAppear { look() }
+        .onChange(of: markdown) { look() }
         .task(id: markdown) {
             let text = markdown
             let claim = await Task.detached(priority: .utility) { ProofReview.claimsPass(text) }.value
             guard !Task.isCancelled else { return }
             claimsPass = claim
         }
-        .task(id: markdown) {
-            media = MediaLinks.find(in: markdown, root: ctx.root, home: NSHomeDirectory())
-                .filter { FileManager.default.fileExists(atPath: $0) }
+    }
+
+    private func look() {
+        let shown = Set(ReplyPart.split(markdown).compactMap { part -> String? in
+            if case .file(let file) = part { PathLinks.resolve(PathLinks.parse(file.path).path, relativeTo: ctx.root) } else { nil }
+        })
+        media = MediaLinks.find(in: markdown, root: ctx.root, home: NSHomeDirectory())
+            .filter { !shown.contains($0) && FileManager.default.fileExists(atPath: $0) }
+    }
+}
+
+/// Claude's last words of a turn, from the first one Claude writes to the finished reply: one view all the way, so nothing is
+/// drawn twice. Only this grows while Claude works, and nothing stands under it until it is whole.
+struct CalmAnswer<Extras: View>: View {
+    let work: CalmTurns.Work
+    let row: TimelineRow?
+    let live: SessionViewModel.LiveText?
+    let ctx: TimelineContext
+    @ViewBuilder let extras: Extras
+
+    var body: some View {
+        let said: String = if case .prose(let markdown)? = row?.kind { markdown } else { "" }
+        let markdown = live?.text ?? said
+        if work.live || !markdown.isEmpty {
+            FinishedReply(id: row?.id ?? "", markdown: markdown, ctx: ctx, headline: stands(markdown), isLive: work.live,
+                          isWhole: row.map { ctx.finishedReplies.contains($0.id) } ?? false) { extras }
+                .frame(maxWidth: .infinity, minHeight: 32, alignment: .topLeading)
+        } else {
+            VStack(alignment: .leading, spacing: 0) { extras }
         }
+    }
+
+    /// A lone sentence between two steps is a note, not the answer.
+    private func stands(_ markdown: String) -> Bool {
+        !work.live || live?.isAnswer == true || Blocks.split(markdown).count > 1
     }
 }
 
@@ -1072,13 +1221,11 @@ struct TimelineSpinner: View {
 private struct TimelineLiveLine: View {
     let live: SessionLive
     let waiting: Bool
-    /// The reply being written shows above, with its own line.
+    /// The reply being written shows above.
     var writing = false
 
     @ViewBuilder var body: some View {
-        if writing, !waiting {
-            EmptyView()
-        } else if waiting {
+        if waiting {
             HStack(spacing: 8) {
                 Circle().stroke(StudioColors.amber, lineWidth: 2).frame(width: 8, height: 8)
                 Text("Waiting on you").font(.studio(12.5, .medium)).foregroundStyle(StudioColors.amber)
@@ -1102,35 +1249,10 @@ private struct TimelineLiveLine: View {
         } else if live.working {
             HStack(spacing: 8) {
                 PulseDot()
-                Text("Thinking").font(.studio(12.5, .medium)).foregroundStyle(StudioColors.tealInk)
+                Text(writing ? "Writing" : "Thinking").font(.studio(12.5, .medium)).foregroundStyle(StudioColors.tealInk)
             }
             .accessibilityElement(children: .combine)
         }
-    }
-}
-
-/// The reply Claude is writing, as the terminal draws it, until the transcript has the finished one (which then takes
-/// its place). Plain text: the terminal has already turned its markdown into bullets and indents.
-private struct LiveReplyRow: View {
-    let text: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(text)
-                .font(.studio(15.5)).lineSpacing(5).foregroundStyle(StudioColors.body)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: GlanceMarkdown.measure, alignment: .leading)
-                .textSelection(.enabled)
-            HStack(spacing: 8) {
-                PulseDot()
-                Text("Writing").font(.studio(12.5, .medium)).foregroundStyle(StudioColors.tealInk)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, 12)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Claude is writing")
-        .accessibilityValue(text)
     }
 }
 
@@ -1294,61 +1416,35 @@ private struct ImageThumb: View {
     }
 }
 
-/// A local picture or clip Claude's reply mentions, inline: pictures up to 280pt high, clips paused until played.
+/// A local picture Claude's reply mentions, up to 280pt high.
 private struct MediaView: View {
     let path: String
     @State private var picture: NSImage?
-    @State private var player: AVPlayer?
-
-    private var kind: MediaLinks.Kind? { MediaLinks.kind(of: path) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            switch kind {
-            case .video:
-                Group {
-                    if let player { VideoPlayer(player: player) } else { Color.clear }
-                }
-                .aspectRatio(16.0 / 9.0, contentMode: .fit)
-                .frame(maxWidth: 560)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(StudioColors.line3, lineWidth: 1))
-                .onAppear { if player == nil { player = AVPlayer(url: URL(fileURLWithPath: path)) } }
-                .onDisappear { player?.pause() }
-            case .image:
-                if let picture {
-                    Button { QuickLookPreview.shared.show(path) } label: {
-                        Image(nsImage: picture).resizable().aspectRatio(contentMode: .fit)
-                            .frame(maxHeight: 280)
-                            .clipShape(RoundedRectangle(cornerRadius: 8))
-                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(StudioColors.line3, lineWidth: 1))
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel((path as NSString).lastPathComponent)
-                } else {
-                    RoundedRectangle(cornerRadius: 8).fill(StudioColors.chip).frame(width: 200, height: 120)
-                }
-            case nil:
-                EmptyView()
-            }
-            HStack(spacing: 8) {
-                Text((path as NSString).lastPathComponent).font(.studio(12)).foregroundStyle(StudioColors.body)
-                    .lineLimit(1).truncationMode(.middle)
+            if let picture {
                 Button { QuickLookPreview.shared.show(path) } label: {
-                    Text("Open").font(.studio(12, .medium)).foregroundStyle(StudioColors.coralInk)
-                        .frame(minWidth: 36, minHeight: 28).contentShape(Rectangle())
+                    Image(nsImage: picture).resizable().aspectRatio(contentMode: .fit)
+                        .frame(maxHeight: 280)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(StudioColors.line3, lineWidth: 1))
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel((path as NSString).lastPathComponent)
+            } else {
+                RoundedRectangle(cornerRadius: 10, style: .continuous).fill(StudioColors.card).frame(width: 200, height: 120)
             }
+            Text((path as NSString).lastPathComponent).font(.studio(12.5)).foregroundStyle(StudioColors.muted)
+                .lineLimit(1).truncationMode(.middle)
         }
         .task {
-            guard kind == .image, picture == nil else { return }
+            guard picture == nil else { return }
             let path = path
-            let loaded = await withCheckedContinuation { (continuation: CheckedContinuation<NSImage?, Never>) in
+            picture = await withCheckedContinuation { (continuation: CheckedContinuation<NSImage?, Never>) in
                 DispatchQueue.global(qos: .utility).async { continuation.resume(returning: NSImage(contentsOfFile: path)) }
             }
-            picture = loaded
         }
     }
 }

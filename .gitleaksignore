@@ -5,6 +5,9 @@ Tests/GlanceCoreTests/GitHubAccountTests.swift:generic-api-key:51
 Tests/GlanceCoreTests/GoogleAuthTests.swift:generic-api-key:64
 Tests/GlanceCoreTests/SecretFilterTests.swift:curl-auth-header:21
 Tests/GlanceCoreTests/SecretFilterTests.swift:generic-api-key:12
+Tests/GlanceCoreTests/SecretFilterTests.swift:generic-api-key:47
+Tests/GlanceCoreTests/SecretFilterTests.swift:private-key:15
+Tests/GlanceCoreTests/SecretFilterTests.swift:private-key:53
 Tests/GlanceCoreTests/SecretFilterTests.swift:stripe-access-token:13
 Tests/GlanceCoreTests/WebLogTests.swift:jwt:38
 terminal/.github/workflows/release-tag.yml:generic-api-key:259

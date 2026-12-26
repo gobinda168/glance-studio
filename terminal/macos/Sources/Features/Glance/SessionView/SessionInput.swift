@@ -21,6 +21,13 @@ enum SessionInput {
         return true
     }
 
+    /// Claude Code puts a question cancelled before any answer back in its input, where the next message would be added
+    /// to it.
+    static func clear(_ question: String, in surface: UUID) {
+        guard let view = (NSApp.delegate as? AppDelegate)?.findSurface(forUUID: surface) else { return }
+        SurfaceScreen.clearInput(view, holding: question)
+    }
+
     /// Types `claude` into the split's shell, with `prompt` as its first message when there is one, and the worktree
     /// `recap` ahead of it when `asContext`. False when the terminal couldn't take it, or the message was refused (with the
     /// command center on, `RecapText.firstMessage` has already said why to a caller that asked it).

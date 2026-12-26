@@ -16,6 +16,7 @@ enum HelperCommand {
     }
     let usage = UsageJob(emit: emit)
     let journal = JournalJob(emit: emit)
+    let memory = MemoryJob()
     emit(.ready)
     while let line = readLine() {
       switch HelperWire.command(from: line) {
@@ -23,6 +24,8 @@ enum HelperCommand {
       case .usageStop: usage.stop()
       case .usageScan: usage.scan()
       case .journalCollect(let id, let json): journal.collect(id: id, json: json)
+      case .memoryStart: memory.start()
+      case .memoryStop: memory.stop()
       case nil: break
       }
     }

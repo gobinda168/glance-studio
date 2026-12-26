@@ -61,6 +61,7 @@ public final class TimelineFeed {
     private var skipToNextLine = false
     private var source: DispatchSourceFileSystemObject?
     private var scheduled = false
+    private var checking = false
     private var cancelled = false
 
     init(path: String, root: String?, limit: UInt64, rollAfter: UInt64?, deliver: @escaping @Sendable (SessionTimeline) -> Void) {
@@ -147,6 +148,18 @@ public final class TimelineFeed {
       }
       timeline.ingest(lines: chunker.feed(data))
       deliver(timeline)
+      checkIdle()
+    }
+
+    /// A turn can end without a word in the transcript, so while one runs Claude's own state is read each second.
+    private func checkIdle() {
+      guard !checking, timeline.live.working else { return }
+      checking = true
+      queue.asyncAfter(deadline: .now() + 1) {
+        self.checking = false
+        guard !self.cancelled else { return }
+        if self.timeline.stopIfIdle(transcript: self.path) { self.deliver(self.timeline) } else { self.checkIdle() }
+      }
     }
 
     private static func size(_ path: String) -> UInt64 {

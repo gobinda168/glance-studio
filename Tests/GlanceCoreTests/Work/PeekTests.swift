@@ -43,8 +43,10 @@ import Testing
   }
 
   @Test func codeIsntTickedWhileItWorksOrWaits() {
-    #expect(states(Peek.steps(session("s", .thinking), files: 2, lane: .working)) == [.now, .none, .none, .none])
-    #expect(states(Peek.steps(session("s", .waiting(title: "?")), files: 2, lane: .needsYou))[0] == .now)
+    #expect(states(Peek.steps(session("s", .thinking), files: 2, lane: .working)) == [.done, .none, .none, .none])
+    func running(_ name: String, _ detail: String) -> BoardState { .tool(RunningTool(id: "t", name: name, detail: detail, since: nil)) }
+    #expect(states(Peek.steps(session("s", running("Edit", "a.swift")), files: 2, lane: .working)) == [.now, .none, .none, .none])
+    #expect(states(Peek.steps(session("s", running("Bash", "swift test")), files: 2, lane: .working)) == [.done, .now, .none, .none])
     #expect(Peek.steps(session(), files: 1, lane: .needsYou)[0] == Peek.Step("Code", "1 file", .done))
   }
 

@@ -29,8 +29,13 @@ enum SpeechProviders {
     }
   }
 
-  static func key(for id: ProviderID) -> String? {
-    KeychainStore.provider(id).read()
+  static func key(for id: ProviderID, asking: Bool = false) -> String? {
+    KeychainStore.provider(id).read(asking: asking)
+  }
+
+  /// Why a saved key can't be used, for the voice line, Settings and the dictation pill.
+  static func permissionNotice(_ id: ProviderID) -> String? {
+    KeychainStore.provider(id).needsPermission ? "Allow your \(id.displayName) key in Settings → Voice" : nil
   }
 
   /// Whether `id` has a key, without reading it (no Keychain prompt).

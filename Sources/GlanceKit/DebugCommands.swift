@@ -12,7 +12,7 @@ import GlanceCore
 @MainActor
 public enum DebugCommands {
   public static func transcribe(path: String) -> Int32 {
-    guard let key = KeychainStore.elevenLabs.read() else {
+    guard let key = KeychainStore.elevenLabs.read(asking: true) else {
       print("No ElevenLabs key. Add one in Glance Settings.")
       return 1
     }

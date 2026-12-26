@@ -68,7 +68,7 @@ import Testing
   @Test func itIsARedDragonWithWings() async throws {
     let renderer = try Self.renderer()
     try renderer.setDragon(Self.dragon.get())
-    let pixels = try await Self.draw(Self.asDragon(), with: renderer)
+    let pixels = try await Self.draw(Self.asDragon(.done), with: renderer) // happy, so they are open
     let belly = Self.color(pixels, 48, 78), wing = Self.color(pixels, 130, 10), under = Self.color(pixels, 60, 113), corner = Self.color(pixels, -150, -150)
     #expect(belly.red > 150 && belly.green > belly.blue && belly.alpha == 255) // the gold plates
     #expect(wing.red > 80 && wing.red > 2 * wing.green && wing.alpha == 255)
@@ -141,14 +141,15 @@ import Testing
     let folder = URL(fileURLWithPath: ProcessInfo.processInfo.environment["PET_PICTURES"]!), renderer = try Self.renderer()
     try renderer.setDragon(Self.dragon.get())
     for m in try JSONDecoder().decode([Moment].self, from: Data(contentsOf: Self.root.appendingPathComponent("design-system/glance/pet-3d/dragon.json"))) {
-      let s = m.stance, act = m.trick.map { (trick: PetTrick(rawValue: $0) ?? .peekaboo, part: m.phase) }, gear = PetGear(at: m.p)
+      let s = m.stance, habit = m.trick.flatMap(PetHabit.init).map { (habit: $0, part: m.phase) }, gear = PetGear(at: m.p)
+      let act = habit == nil ? m.trick.map { (trick: PetTrick(rawValue: $0) ?? .peekaboo, part: m.phase) } : nil
       var picture = PetPicture(), ease = PetDragonEase()
       picture.mood = try #require(PetMood(rawValue: m.face))
       picture.pose = PetPose(picture.mood, at: m.t)
       picture.stance = PetStance(x: s.x + 24 * s.lying, y: s.y, tilt: s.rot, scale: CGSize(width: s.sx, height: s.sy), turn: s.turn, paws: s.paws?.map { CGPoint(x: $0[0], y: $0[1]) })
       picture.act = act
       picture.gear = gear
-      picture.dragon = ease.pose(picture.mood, gear: gear, stance: picture.stance, act: act, gaze: CGVector(dx: m.look[0] / m.facing, dy: m.look[1]), facing: m.facing,
+      picture.dragon = ease.pose(picture.mood, gear: gear, stance: picture.stance, act: act, habit: habit, gaze: CGVector(dx: m.look[0] / m.facing, dy: m.look[1]), facing: m.facing,
                                  mouth: nil, beats: false, jumps: true, at: m.t)
       picture.glow = act != nil || m.p < 1 ? 0xFF6A2B : picture.mood.glow
       try await Self.save(picture, as: "dragon-\(m.name)", in: folder, with: renderer)

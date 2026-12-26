@@ -62,11 +62,12 @@ public enum ChannelTools {
   static let noteTextLimit = 100_000
 
   /// `proof`: list the proof tools too (a session's tools only; the shim passes it when Command Center's hooks are on).
-  /// `web`: the browser column's too (Studio says whether it's on when it welcomes the session).
-  public static func definitions(assistant: Bool, proof: Bool = false, web: Bool = false) -> [JSONValue] {
-    assistant ? sessionTools + captureTools + assistantTools
+  /// `web`: the browser column's too (Studio says whether it's on when it welcomes the session). `memory`: the shared
+  /// memory's, for every agent (the shim passes it when the user turned Memory on).
+  public static func definitions(assistant: Bool, proof: Bool = false, web: Bool = false, memory: Bool = false) -> [JSONValue] {
+    (assistant ? sessionTools + captureTools + assistantTools
       : sessionTools + captureTools + secretTools + (proof ? ProofTools.definitions : [])
-        + (web ? WebTools.definitions : [])
+        + (web ? WebTools.definitions : [])) + (memory ? MemoryTools.definitions : [])
   }
 
   static let sessionTools: [JSONValue] = [
@@ -306,10 +307,13 @@ public enum ChannelTools {
   // MARK: - Schemas
 
   static func tool(_ name: String, _ description: String, _ properties: [String: JSONValue],
-                   required: [String]) -> JSONValue {
-    ["name": .string(name), "description": .string(description),
-     "inputSchema": ["type": "object", "properties": .object(properties),
-                     "required": .array(required.map(JSONValue.string))]]
+                   required: [String], annotations: JSONValue? = nil) -> JSONValue {
+    var tool: [String: JSONValue] = [
+      "name": .string(name), "description": .string(description),
+      "inputSchema": ["type": "object", "properties": .object(properties),
+                      "required": .array(required.map(JSONValue.string))]]
+    tool["annotations"] = annotations
+    return .object(tool)
   }
   static func string(_ description: String) -> JSONValue { ["type": "string", "description": .string(description)] }
   static func integer(_ description: String) -> JSONValue { ["type": "integer", "description": .string(description)] }

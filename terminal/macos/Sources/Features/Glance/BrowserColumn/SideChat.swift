@@ -65,6 +65,7 @@ final class SideChatModel: ObservableObject {
         let lines = String(decoding: (try? file.readToEnd()) ?? Data(), as: UTF8.self).split(separator: "\n").dropFirst(size > tail ? 1 : 0)
         var timeline = SessionTimeline(root: nil)
         timeline.ingest(lines: lines.map(String.init))
+        _ = timeline.stopIfIdle(transcript: path)
         return (size, timeline.live.working)
     }
 

@@ -15,6 +15,8 @@ public struct PetDragonPose: Equatable, Sendable {
   public var eye = PetDragonLook.Eye.slit, lid = 1.0
   /// Turned with a trick: the neck, the tail, and the whole of it through the depth.
   public var twist = 0.0, tail = 0.0, pitch = 0.0
+  /// The tail wound up, treading on the spot and how many steps in, and how much it flies.
+  public var coil = 0.0, knead = 0.0, step = 0.0, fly = 0.0
   /// −1…1 each way, x to the right as seen, y down.
   public var look = CGVector.zero
   /// 1 to the left … −1 to the right.
@@ -61,25 +63,27 @@ public struct PetDragonPose: Equatable, Sendable {
 /// Goes over softly from one look to the next.
 public struct PetDragonEase: Sendable {
   private var last: Double?
-  private var lift = 1.0, nod = 0.0, jaw = 0.0, wings = 0.9, beat = 0.0, facing = 1.0, lookX = 0.0, lookY = 0.0
+  private var lift = 1.0, nod = 0.0, jaw = 0.0, wings = 0.9, beat = 0.0, sway = 0.0, facing = 1.0, lookX = 0.0, lookY = 0.0
 
   public init() {}
 
   /// `gaze`: towards the pointer, −1…1 each way (y down). `mouth`: how far open while it talks. `beats`: it is being carried. `jumps`: there at once.
-  public mutating func pose(_ mood: PetMood, gear: PetGear, stance: PetStance, act: (trick: PetTrick, part: Double)?, gaze: CGVector, facing side: Double, mouth: Double?,
+  public mutating func pose(_ mood: PetMood, gear: PetGear, stance: PetStance, act: (trick: PetTrick, part: Double)?, habit: (habit: PetHabit, part: Double)? = nil, gaze: CGVector, facing side: Double, mouth: Double?,
                             beats: Bool, jumps: Bool, at t: Double) -> PetDragonPose {
-    let changes = gear.p < 1, want = PetDragonLook(changes ? .idle : mood)
-    let soft = jumps ? 1 : 1 - exp(-min(max(t - (last ?? t), 0), 0.05) / 0.12)
+    let changes = gear.p < 1, want = PetDragonLook(changes ? .idle : mood), flies = habit?.habit == .hover
+    let passed = min(max(t - (last ?? t), 0), 0.05), soft = jumps ? 1 : 1 - exp(-passed / 0.12)
     func go(_ value: inout Double, _ to: Double, _ k: Double) { value += (to - value) * k }
     // It keeps its aim through the change, and starts on the side the pointer is on.
-    if last == nil { facing = side } else if !changes { go(&facing, side, soft) }
+    if last == nil { facing = side } else if !changes, !flies { go(&facing, side, soft) }
     last = t
     go(&lift, want.lift, soft)
     go(&nod, want.nod, soft)
     go(&jaw, mouth.map { $0 * 3.4 } ?? want.jaw, max(soft, 0.45))
-    go(&wings, want.wings, soft)
+    // Folded, unless it feels something; every trick opens them.
+    go(&wings, changes || act != nil || stance.y > 20 ? 0.9 : want.wings, jumps ? 1 : 1 - exp(-passed / 0.3))
+    go(&sway, changes || mood == .sleeping ? 0 : 1, soft)
     go(&beat, beats || stance.y > 20 ? 1 : 0, soft)
-    let to = want.look ?? (changes || mood == .sleeping ? .zero : CGVector(dx: gaze.dx * side, dy: gaze.dy))
+    let to = want.look ?? (changes || flies || mood == .sleeping ? .zero : CGVector(dx: gaze.dx * side, dy: gaze.dy))
     go(&lookX, to.dx, soft)
     go(&lookY, to.dy, soft)
 
@@ -97,7 +101,8 @@ public struct PetDragonEase: Sendable {
     pose.jaw = max(jaw, 11 * gear.inhale + 27 * gear.breath)
     pose.lid = want.lid * blink
     pose.look = CGVector(dx: lookX * facing, dy: lookY)
-    if let act { pose.follow(act.trick, act.part) }
+    pose.tail = sway * (0.07 * sin(t * 0.85) + 0.035 * sin(t * 1.9))
+    if let act { pose.follow(act.trick, act.part) } else if let habit { pose.follow(habit.habit, habit.part) }
     return pose
   }
 }

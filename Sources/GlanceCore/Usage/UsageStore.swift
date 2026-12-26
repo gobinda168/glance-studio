@@ -39,19 +39,7 @@ public final class UsageStore: @unchecked Sendable {
   /// The store at `url`. A file SQLite can't read, or that fails its check, is renamed
   /// `usage-damaged-<seconds>.sqlite` beside it and a fresh store starts; `movedAside` says where it went.
   public static func open(url: URL, now: Date = Date()) throws -> (store: UsageStore, movedAside: URL?) {
-    do {
-      return (try UsageStore(url: url), nil)
-    } catch let newer as NewerSchema {
-      throw newer
-    } catch {
-      let files = FileManager.default
-      guard files.fileExists(atPath: url.path) else { throw error }
-      let aside = url.deletingLastPathComponent()
-        .appendingPathComponent("usage-damaged-\(Int(now.timeIntervalSince1970)).sqlite")
-      try files.moveItem(at: url, to: aside)
-      for suffix in ["-wal", "-shm"] { try? files.removeItem(atPath: url.path + suffix) }
-      return (try UsageStore(url: url), aside)
-    }
+    try SQLiteDatabase.openOrReplace(url, unless: NewerSchema.self, now: now) { try UsageStore(url: $0) }
   }
 
   private func migrate() throws {

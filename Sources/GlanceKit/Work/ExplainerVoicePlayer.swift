@@ -82,6 +82,7 @@ public final class ExplainerVoicePlayer: ObservableObject {
   public func play(page: String, beats: [Beat], from start: Int = 0) {
     guard beats.indices.contains(start) else { return }
     SessionVoices.silenceOthers?()
+    SoundPlayer.shared.pause()
     ReplyVoice.shared.stop()
     if let current, current.page != page { onStop?(current.page) }
     self.beats = beats

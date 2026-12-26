@@ -266,7 +266,7 @@ public final class MeetingRecorder: ObservableObject {
       return
     }
     Task { @MainActor in
-      await models.releaseTranscription()
+      await freeTranscription()
       model = .idle
       if let modelFailed {
         var record = record
@@ -338,6 +338,11 @@ public final class MeetingRecorder: ObservableObject {
 
   // MARK: Transcribe a saved meeting
 
+  /// Not while the pet or a hold still listens with it: they free it when they are done.
+  private func freeTranscription() async {
+    if !CardVoiceAnswer.release.isInUse { await models.releaseTranscription() }
+  }
+
   /// Transcribes a saved meeting's audio again (an interrupted meeting, or one whose model failed), then labels it
   /// and writes the notes, like a Stop.
   public func transcribe(_ saved: MeetingRecord) {
@@ -369,13 +374,13 @@ public final class MeetingRecorder: ObservableObject {
           let samples = try MeetingAudioFile.samples(at: url)
           lines += try await MeetingPipeline.transcribe(samples, channel: channel, models: models)
         }
-        await models.releaseTranscription()
+        await freeTranscription()
         record.lines = lines.sorted { $0.start < $1.start }
         if record.end == nil { record.end = record.start.addingTimeInterval(lines.map(\.end).max() ?? 0) }
         self.record = record
         await label(record)
       } catch {
-        await models.releaseTranscription()
+        await freeTranscription()
         record.status = .interrupted
         record.problem = "Couldn't transcribe: \(error.localizedDescription)"
         self.record = record

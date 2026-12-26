@@ -208,7 +208,7 @@ public final class GlanceSession {
     thinkingTimeout?.cancel()
     stopNarration()
     narrator.budget.newReply()
-    model.voiceNotice = nil
+    model.voiceNotice = keyNotice
     model.voiceName = chosenVoiceName
     refreshUsage()
     let blocks = Blocks.split(reply)
@@ -436,10 +436,15 @@ public final class GlanceSession {
     cloudName = chosen?.name
     usage = nil
     usageFetched = nil
-    model.voiceNotice = nil
+    model.voiceNotice = keyNotice
     model.voiceName = chosenVoiceName
     refreshUsage()
     pushPrefs()
+  }
+
+  /// The chosen cloud voice's key waits for the user's OK, so another voice reads.
+  private var keyNotice: String? {
+    if case .cloud(let id) = Prefs.narrationVoice { SpeechProviders.permissionNotice(id) } else { nil }
   }
 
   private var macVoiceName: String { "\(narrator.system.voice?.name ?? "none") (Mac)" }

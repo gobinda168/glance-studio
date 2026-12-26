@@ -24,10 +24,17 @@ final class WebPage: NSObject, ObservableObject {
     private var trustedHosts: Set<String> = []
     private var navigation: BrowserNavigation!
 
+    /// The folder of a page from this Mac, all it may read. Such a page has none of the user's sign-ins and can't leave for
+    /// the web; `openLink` takes the links the user clicks in it.
+    let folder: URL?
+    let openLink: ((URL) -> Void)?
+
     /// A new page; `configuration` is WebKit's own for a window a site opened, so it keeps its opener.
-    init(configuration: WKWebViewConfiguration? = nil) {
+    init(configuration: WKWebViewConfiguration? = nil, folder: URL? = nil, openLink: ((URL) -> Void)? = nil) {
+        self.folder = folder
+        self.openLink = openLink
         let capture = WebCapture()
-        let own = configuration ?? BrowserData.configuration()
+        let own = configuration ?? (folder == nil ? BrowserData.configuration() : BrowserData.localConfiguration())
         // A window a site opened shares its opener's controller, which already records.
         if configuration == nil { capture.install(on: own) }
         self.capture = capture
@@ -39,12 +46,12 @@ final class WebPage: NSObject, ObservableObject {
         navigation = BrowserNavigation(page: self)
         webView.navigationDelegate = navigation
         webView.uiDelegate = navigation
-        if #available(macOS 15.4, *) { BrowserExtensions.shared.opened(self) }
+        if folder == nil, #available(macOS 15.4, *) { BrowserExtensions.shared.opened(self) }
     }
 
     func load(_ url: URL) {
         loadError = nil
-        webView.load(URLRequest(url: url))
+        if let folder, url.isFileURL { webView.loadFileURL(url, allowingReadAccessTo: folder) } else { webView.load(URLRequest(url: url)) }
     }
 
     func committed() {
@@ -96,7 +103,7 @@ final class WebPage: NSObject, ObservableObject {
 
     /// Ends the page: no more connection, timers or sound.
     func close() {
-        if #available(macOS 15.4, *) { BrowserExtensions.shared.closed(self) }
+        if folder == nil, #available(macOS 15.4, *) { BrowserExtensions.shared.closed(self) }
         webView.stopLoading()
         webView.navigationDelegate = nil
         webView.uiDelegate = nil

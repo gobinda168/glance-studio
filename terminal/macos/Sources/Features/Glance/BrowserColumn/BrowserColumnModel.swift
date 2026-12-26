@@ -17,7 +17,7 @@ final class BrowserColumnModel: ObservableObject, AddressTarget {
     enum Half: Hashable { case browser, sideChat }
     @Published var half = Half.browser { didSet { if half != oldValue { controller?.syncBrowserColumn() } } }
     let side = SideChatModel()
-    @Published private(set) var tabs: [ColumnTab]
+    @Published private(set) var tabs: [ColumnTab] { didSet { tabs.forEach { $0.column = self } } }
     @Published private(set) var selectedID: UUID
     /// nil: 42% of the space (BrowserColumnLayout).
     @Published var savedWidth: Double?
@@ -37,9 +37,13 @@ final class BrowserColumnModel: ObservableObject, AddressTarget {
         let first = ColumnTab(url: nil)
         tabs = [first]
         selectedID = first.id
+        first.column = self
     }
 
     var selected: ColumnTab { tabs.first { $0.id == selectedID } ?? tabs[0] }
+
+    /// What is in front, by the address it was opened with: its row and its links in the reply are lit.
+    var front: URL? { isOpen && half == .browser ? selected.asked : nil }
 
     // MARK: AddressTarget
 
@@ -71,7 +75,7 @@ final class BrowserColumnModel: ObservableObject, AddressTarget {
         list.add(tab.id)
         tabs.insert(tab, at: list.ids.firstIndex(of: tab.id)!)
         selectedID = list.selected
-        if let url { go(url) } else { addressFocus += 1 }
+        if let url { show(url) } else { addressFocus += 1 }
     }
 
     func select(_ id: UUID) {
@@ -80,7 +84,7 @@ final class BrowserColumnModel: ObservableObject, AddressTarget {
         selected.wake()
         // Out of the address field, or what was typed for the last tab would load in this one.
         if (window?.firstResponder as? NSTextView)?.isFieldEditor == true { window?.makeFirstResponder(nil) }
-        if #available(macOS 15.4, *), let page = selected.page { BrowserExtensions.shared.activated(page) }
+        if #available(macOS 15.4, *), let page = selected.page, page.folder == nil { BrowserExtensions.shared.activated(page) }
     }
 
     func close(_ id: UUID) {
@@ -92,9 +96,18 @@ final class BrowserColumnModel: ObservableObject, AddressTarget {
         selected.wake()
     }
 
-    /// A web link from the terminal or the Hyperviz view: in the selected tab when it's a New Tab, else a new tab.
+    /// A web link or a file from the terminal or the Hyperviz view: the tab that shows it, else the selected one when it's a
+    /// New Tab, else a new one.
     func open(_ url: URL) {
-        selected.url == nil ? go(url) : newTab(url)
+        if let tab = tabs.first(where: { $0.asked == url || $0.url == url }) { return select(tab.id) }
+        if selected.url != nil { return newTab(url) }
+        // The tabs don't change, but what is in front does.
+        objectWillChange.send()
+        show(url)
+    }
+
+    private func show(_ url: URL) {
+        if url.isFileURL, PanelFile(path: url.path) != nil { selected.load(url) } else { go(url) }
     }
 
     // MARK: Claude
@@ -128,7 +141,7 @@ final class BrowserColumnModel: ObservableObject, AddressTarget {
     /// it is: only opening it (`BrowserColumn.toggle`) puts it in the address field.
     func shown() {
         selected.wake()
-        if #available(macOS 15.4, *), let page = selected.page { BrowserExtensions.shared.activated(page) }
+        if #available(macOS 15.4, *), let page = selected.page, page.folder == nil { BrowserExtensions.shared.activated(page) }
     }
 
     /// The column left the screen. A focus request left standing would take the keyboard the next time it shows.

@@ -39,6 +39,8 @@ final class Narrator {
   /// Kokoro on this Mac, nil when the Mac voice is chosen.
   var kokoro: KokoroVoice?
   var kokoroVoice = KokoroVoices.defaultVoice.id
+  /// Little quiet around the words: for a talk, where a paragraph read aloud wants its pauses.
+  var tight = false
   var budget = VoiceBudget()
   private(set) var isSpeaking = false
   private(set) var isPaused = false
@@ -161,7 +163,7 @@ final class Narrator {
     var reason = reason
     if VoiceTier.next(after: .cloud, kokoroAvailable: kokoro != nil) == .kokoro, let kokoro {
       do {
-        let audio = try await kokoro.audio(for: text, voice: kokoroVoice)
+        let audio = try await kokoro.audio(for: text, voice: kokoroVoice, tight: tight)
         guard gen == generation else { return ([], nil) }
         report(.kokoro, reason)
         return (audio.buffers, audio.lips)

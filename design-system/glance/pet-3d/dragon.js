@@ -64,7 +64,8 @@ export async function dragonShapes(blob, half) {
 const UP = [0.12, 0.25, 0.36, 0.45, 0.6, 0.72, 0.8, 0.88, 0.97].map((p) => ({ name: `up ${p}`, p, t: 1 + p }));
 const IS = [["idle", 1], ["thinking", 2.3], ["reading", 0.4], ["listening", 3], ["error", 1.7], ["sleeping", 2], ["done", 1], ["love", 1.2], ["dizzy", 0.7], ["dead", 1]].map(([face, t]) => ({ name: face, p: 1, face, t }));
 const DOES = [["flip", 0.35], ["flip", 0.6], ["spin", 0.3], ["dance", 0.2], ["dance", 0.56], ["peek", 0.3], ["peek", 0.66], ["dead", 0.5], ["wave", 0.45], ["sulk", 0.4], ["laugh", 0.3]].map(([trick, phase]) => ({ name: `${trick} ${phase}`, p: 1, trick, phase, t: 1.4 }));
-export const DRAGON = [...UP, ...IS, ...DOES, { name: "blink", p: 1, face: "idle", t: 5.08 }, { name: "right", p: 1, face: "idle", t: 1, facing: -1, look: [0.7, -0.5] }, { name: "turning", p: 1, face: "idle", t: 1, facing: -0.4, look: [0.3, 0.8] }];
+const LIVES = ["ruffle", "swish", "peer", "knead", "stretch", "yawn", "hover"].flatMap((trick) => [0.15, 0.4, 0.7, 0.9].map((phase) => ({ name: `${trick} ${phase}`, p: 1, trick, phase, t: 1.4 })));
+export const DRAGON = [...UP, ...IS, ...DOES, ...LIVES, { name: "yawn right", p: 1, trick: "yawn", phase: 0.45, t: 2, facing: -1 }, { name: "hover right", p: 1, trick: "hover", phase: 0.5, t: 2, facing: -1 }, { name: "speaking", p: 1, face: "speaking", t: 1 }, { name: "blink", p: 1, face: "idle", t: 5.08 }, { name: "right", p: 1, face: "idle", t: 1, facing: -1, look: [0.7, -0.5] }, { name: "turning", p: 1, face: "idle", t: 1, facing: -0.4, look: [0.3, 0.8] }];
 
 export async function dragonMoments(each) {
   const P = Pet, T = PetPlay, G = PetGear, show = Pet3D.dragon, all = places(Pet3D.model), out = [];
@@ -73,13 +74,13 @@ export async function dragonMoments(each) {
     let asked; Pet3D.dragon = (px, how, stands, dir) => { const mouth = show(px, how, stands, dir); asked = { how: { ...how }, stands: { ...stands }, dir, mouth: [mouth.x, mouth.y].map((v) => v / px * 440 - 160) }; return mouth; };
     G.face = m.facing ?? 1; G.look = m.look ?? [0, 0]; G.p = m.p;
     const trick = T.moves[m.trick], up = T.moves.gearUp;
-    P.over = m.p < 1 ? up.face(m.p) : trick ? trick.face(m.phase) : m.face; P.drawn = null; P.face();
+    P.over = m.p < 1 ? up.face(m.p) : trick ? trick.face(m.phase) ?? "idle" : m.face; P.drawn = null; P.face();
     T.pose(m.p < 1 ? up.at(m.p) : trick ? { ...trick.at(m.phase), trick: m.trick, phase: m.phase } : {}); G.pose(m.p, m.t);
     const { how, stands, dir, mouth } = asked, points = (rib, ring) => [0, 1, 2].map((k) => { let s = 0; for (let j = 0; j < 10; j++) s += rib.geometry.attributes.position.getComponent(ring * 10 + j, k); return +(s / 10).toFixed(4); });
     const ball = Pet3D.model.orb.children[0]?.children[0]?.children[0]?.children[0]; ball?.skeleton.update();
     out.push({ name: m.name, p: m.p, t: m.t, face: P.over, trick: m.trick ?? null, phase: m.phase ?? 0, facing: m.facing ?? 1, look: m.look ?? [0, 0],
       stance: { x: stands.x, y: stands.y, rot: stands.rot, sx: stands.sx, sy: stands.sy, turn: stands.turn, paws: stands.paws, lying: stands.lying ?? 0 },
-      how: Object.fromEntries(["wings", "flap", "lift", "nod", "jaw", "paw", "hide", "lid", "wag", "twist", "tail", "pitch"].map((k) => [k, +(how[k] ?? 0).toFixed(5)])), fire: how.fire, gaze: how.look, dir, mouth,
+      how: Object.fromEntries(["wings", "flap", "lift", "nod", "jaw", "paw", "hide", "lid", "wag", "twist", "tail", "pitch", "coil", "knead", "step"].map((k) => [k, +(how[k] ?? 0).toFixed(5)])), fly: how.motion?.fly ?? 0, fire: how.fire, gaze: how.look, dir, mouth,
       places: all.world().map(numbers), orb: numbers(Pet3D.model.orb.matrixWorld), ball: ball ? [0, 1, 2].map((i) => numbers(new THREE.Matrix4().fromArray(ball.skeleton.boneMatrices, i * 16))) : null,
       wings: all.wings.map((w) => w.visible ? { frame: numbers(w.matrixWorld), middles: w.children.slice(1, 5).map((r) => points(r, 8)), tips: w.children.slice(1, 5).map((r) => points(r, 16)) } : null) });
     await each?.(m.name, Pet3D.canvas, document.querySelector(".pet-dragon"));

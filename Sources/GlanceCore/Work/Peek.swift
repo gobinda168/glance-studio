@@ -24,25 +24,26 @@ public enum Peek {
     public init(_ name: String, _ note: String, _ state: State) { self.name = name; self.note = note; self.state = state }
   }
 
-  /// `lane`: the session's own.
+  /// Empty until there is something to say. A step turns only while Claude does that very thing. `files`: the session's uncommitted ones.
+  /// `lane`: the session's own; Ready: the merge is the user's to make.
   public static func steps(_ session: BoardCard, files: Int, lane: TaskLane) -> [Step] {
-    steps(dots: session.dots, pr: session.pr, files: files, busy: session.isWorking || session.isWaiting, ready: lane == .ready)
-  }
-
-  /// Empty until there is something to say. `files`: the session's uncommitted ones. `ready`: the merge is the user's to make.
-  public static func steps(dots: [BoardEnvironmentDots], pr: BoardPR?, files: Int, busy: Bool, ready: Bool) -> [Step] {
-    let checks = dots.flatMap(\.checks)
+    let pr = session.pr, ready = lane == .ready
+    var now: TurnStages.Stage?
+    if case .tool(let tool) = session.state { now = TurnStages.stage(of: tool) }
+    let checks = session.dots.flatMap(\.checks)
     let passed = checks.filter { $0.result == .passed }.count
     let ran = checks.contains { $0.result != .notRun }
-    guard files > 0 || ran || pr != nil else { return [] }
+    guard files > 0 || ran || pr != nil || now != nil else { return [] }
     let test: Step.State = checks.contains { $0.result == .failed } ? .bad : ran && passed == checks.count ? .done : .none
     let merged = pr?.merged == true
-    return [
-      Step("Code", files > 0 ? "\(files) \(files == 1 ? "file" : "files")" : "", busy ? .now : .done),
+    var steps = [
+      Step("Code", files > 0 ? "\(files) \(files == 1 ? "file" : "files")" : "", files > 0 || pr != nil ? .done : .none),
       Step("Test", ran ? "\(passed) of \(checks.count)" : pr == nil ? "" : "not seen", test),
       Step("PR", pr.map { "#\($0.number)" } ?? "", pr.map { !merged && $0.checks == .failing ? .bad : .done } ?? .none),
       Step("Merge", merged ? "done" : ready ? "your turn" : "", merged ? .done : ready ? .yours : .none),
     ]
+    if let now, let index = TurnStages.Stage.allCases.firstIndex(of: now) { steps[index].state = .now }
+    return steps
   }
 
   // MARK: Lines

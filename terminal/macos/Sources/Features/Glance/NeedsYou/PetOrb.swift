@@ -24,16 +24,27 @@ final class PetOrb: NSObject {
     /// The face for the orbs' mode, under a nap.
     private var mood = PetMood.idle
     private var awake = false
+    /// What comes next when nothing new does: it falls asleep, or wakes for a moment.
     private var rest: DispatchWorkItem?
+    /// The dragon's own movements, while it is awake.
+    private var life: Task<Void, Never>?
+    /// It woke by itself, so it yawns first.
+    private var wokeItself = false
     private var queue: AnyCancellable?
     let box = PetBox()
-    private(set) lazy var talk = PetTalk(.init(
-        listen: { GlanceTerminalHost.shared.dictation.press(for: AssistantVoice(pet: $0)) },
-        release: { GlanceTerminalHost.shared.dictation.release() },
-        cancel: { GlanceTerminalHost.shared.dictation.cancel() },
-        loudness: { GlanceTerminalHost.shared.dictation.loudness },
-        trick: { [weak self] in await self?.perform($0) ?? false },
-        halt: { [weak self] in self?.halt() }))
+    private(set) lazy var talk = PetTalk(outside)
+    private var outside: PetTalk.Outside {
+        var outside = PetTalk.Outside(
+            listen: { GlanceTerminalHost.shared.dictation.press(for: AssistantVoice(pet: $0)) },
+            release: { GlanceTerminalHost.shared.dictation.release() },
+            cancel: { GlanceTerminalHost.shared.dictation.cancel() },
+            loudness: { GlanceTerminalHost.shared.dictation.loudness },
+            trick: { [weak self] in await self?.perform($0) ?? false },
+            halt: { [weak self] in self?.halt() })
+        outside.guess = { GlanceTerminalHost.shared.dictation.guess($0) }
+        outside.guessed = { GlanceTerminalHost.shared.dictation.guessed }
+        return outside
+    }
     private(set) lazy var caption = PetCaption(talk)
     private var talking: Set<AnyCancellable> = []
     /// Its square, where it is or on its way to.
@@ -46,6 +57,9 @@ final class PetOrb: NSObject {
     private var tickled = Date.distantPast
     private var spun = Date.distantPast
     private var smiled = Date.distantPast
+    private var remarked = Date.distantPast
+    /// With the upgraded core: a thought of its own now and then.
+    private var musing: Timer?
     /// What it looks like, ball and dragon alike: a window of its own under the pet's, that the mouse goes through. The dragon reaches far
     /// past the pet, so it is bigger while there is one.
     private var stage: (window: NSPanel, view: PetStage)?
@@ -93,6 +107,8 @@ final class PetOrb: NSObject {
     /// Follows the features and the setting. Turned off, it goes completely: its windows, its shapes and everything that watched for it.
     func sync() {
         let wanted = StudioFeatures.shared.petOn && Prefs.petShown
+        PetCore.shared.isAllowed = wanted && StudioFeatures.shared.isOn(.petCore)
+        muse(PetCore.shared.isAllowed)
         guard wanted != isShown else { return }
         if wanted {
             let renderer: Pet3DRenderer
@@ -100,6 +116,7 @@ final class PetOrb: NSObject {
                 return NSLog("Glance Studio: the pet can't be drawn, so the ordinary orb stays: \(error)")
             }
             isShown = true
+            PetVoice.hold(true)
             let panel = make(), window = Self.clear(), view = PetStage(model: model, renderer: renderer)
             window.ignoresMouseEvents = true
             window.contentView = NSView()
@@ -125,6 +142,7 @@ final class PetOrb: NSObject {
             calls.start()
         } else {
             isShown = false
+            PetVoice.hold(false)
             calls.stop()
             stopTrip()
             queue = nil
@@ -139,6 +157,7 @@ final class PetOrb: NSObject {
             model.hovering = false
             model.look = .zero
             watch(false)
+            live(false)
             talk.end()
             talking = []
             OrbChannelHub.shared.petTalk = nil
@@ -257,7 +276,7 @@ final class PetOrb: NSObject {
         hand.move(to: center, at: time)
         model.held = true
         model.feeling = .surprised
-        if model.act != nil || model.change != nil { halt() }
+        if model.act != nil || model.change != nil || model.habit != nil { halt() }
         if !Self.isStill {
             let speed = hand.speed(at: time).dx, ear = max(-20, min(20, speed / 50))
             model.stance = PetStance(tilt: max(-22, min(22, speed / 60)), scale: CGSize(width: 1, height: 1.05), ears: CGSize(width: ear, height: ear))
@@ -295,6 +314,7 @@ final class PetOrb: NSObject {
         run += 1
         let mine = run
         PetSound.trick(trick).play()
+        model.habit = nil
         model.act = PetAct(trick: trick, from: Date())
         wake()
         // With Reduce Motion it's a face for a moment.
@@ -308,6 +328,7 @@ final class PetOrb: NSObject {
         run += 1
         PetSound.stop()
         model.act = nil
+        model.habit = nil
         endChange()
     }
 
@@ -324,6 +345,7 @@ final class PetOrb: NSObject {
         let change = PetChange(up: up, from: date, start: PetGear.start(from: model.gear(at: date).p, up: up))
         run += 1
         model.act = nil
+        model.habit = nil
         model.geared = up
         model.change = Self.isStill ? nil : change
         stage.window.setFrame(stageFrame(spot), display: true)
@@ -345,6 +367,7 @@ final class PetOrb: NSObject {
         try? stage.view.setDragon(false) // nothing to read, nothing to go wrong
         stage.window.setFrame(stageFrame(spot), display: true)
         watch(false)
+        live(false)
     }
 
     /// The light behind it and the flame before it, only for as long as it changes.
@@ -392,7 +415,11 @@ final class PetOrb: NSObject {
     private func arrive(_ path: PetTrip) {
         put(center: path.center(at: 1))
         stopTrip(at: path.center(at: 1))
-        toggleGear()
+        let up = !model.geared
+        Task {
+            await gear(up)
+            remark(on: .called)
+        }
     }
 
     /// Caught on its way, it stays there.
@@ -468,7 +495,7 @@ final class PetOrb: NSObject {
         guard path.landed else { return }
         land()
         guard !talk.isBusy else { return }
-        if path.bounces >= 4 { woozy() } else { Task { await perform(.laugh) } }
+        if path.bounces >= 4 { woozy() } else { Task { if await perform(.laugh) { remark(on: .thrown) } } }
     }
 
     /// The flight is over, wherever it is: that is its place now.
@@ -487,7 +514,35 @@ final class PetOrb: NSObject {
         spun = Date()
         Task {
             guard !again else { return _ = await perform(.sulk) }
-            if await perform(.dizzy), isFree { talk.play([.say("Whoa. Everything is spinning.", .dizzy)]) }
+            guard await perform(.dizzy) else { return }
+            let line = await PetCore.shared.remark(on: .dizzy) ?? "Whoa. Everything is spinning."
+            if isFree { talk.play([.say(line, .dizzy)]) }
+        }
+    }
+
+    /// Only the upgraded core has something to say here; at most once in 20 seconds.
+    private func remark(on event: PetEvent) {
+        guard PetCore.shared.isOn, isFree, Date().timeIntervalSince(remarked) > 20 else { return }
+        remarked = Date()
+        Task {
+            guard let line = await PetCore.shared.remark(on: event), isFree, model.act == nil else { return }
+            talk.play([.say(line, event.face)])
+        }
+    }
+
+    /// Every 20 minutes, shown and never said: nobody asked.
+    private func muse(_ on: Bool) {
+        guard on != (musing != nil) else { return }
+        musing?.invalidate()
+        musing = !on ? nil : Timer.scheduledTimer(withTimeInterval: 20 * 60, repeats: true) { _ in
+            MainActor.assumeIsolated {
+                Task {
+                    let orb = PetOrb.shared
+                    guard orb.isFree, orb.mood == .idle, orb.panel?.occlusionState.contains(.visible) == true,
+                          let line = await PetCore.shared.remark(on: .quiet), orb.isFree else { return }
+                    orb.talk.muse(line)
+                }
+            }
         }
     }
 
@@ -534,21 +589,73 @@ final class PetOrb: NSObject {
         if model.mood == .sleeping { model.mood = mood }
         awake = true
         updateMoving()
+        after(Self.restAfter) { $0.doze() }
+    }
+
+    /// Instead of what was to come next.
+    private func after(_ seconds: Double, _ what: @escaping @MainActor (PetOrb) -> Void) {
         rest?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                // Its mouth moves for as long as it talks, or Glance does.
-                if self.mood == .speaking || self.talk.isBusy { return self.wake() }
-                self.awake = false
-                if self.mood == .idle { self.model.mood = .sleeping }
-                guard self.model.geared else { return self.updateMoving() }
-                // The dragon lies down first.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { MainActor.assumeIsolated { PetOrb.shared.updateMoving() } }
+        let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { if let self { what(self) } } }
+        rest = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
+    }
+
+    private func doze() {
+        // Its mouth moves for as long as it talks, or Glance does.
+        if mood == .speaking || talk.isBusy { return wake() }
+        // Not halfway through a yawn.
+        guard model.habit == nil else { return after(1) { $0.doze() } }
+        awake = false
+        if mood == .idle { model.mood = .sleeping }
+        guard model.geared else { return updateMoving() }
+        // The dragon lies down first.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { MainActor.assumeIsolated { PetOrb.shared.updateMoving() } }
+        after(.random(in: 240...420)) { $0.stir() }
+    }
+
+    // MARK: Its own life
+
+    private static let quiet: Set<PetMood> = [.idle, .waiting, .meeting]
+
+    /// Rested, the dragon wakes by itself for a moment, but only for someone who is there to see it.
+    private func stir() {
+        let input = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
+        guard Self.quiet.contains(mood), !Self.isStill, input < 120, !ProcessInfo.processInfo.isLowPowerModeEnabled,
+              panel?.occlusionState.contains(.visible) == true else { return after(.random(in: 240...420)) { $0.stir() } }
+        wokeItself = true
+        wake()
+    }
+
+    /// Every few seconds something small, for as long as it moves at all.
+    private func live(_ on: Bool) {
+        guard on != (life != nil) else { return }
+        life?.cancel()
+        life = nil
+        if model.habit != nil { model.habit = nil }
+        guard on else { return }
+        var first: [PetHabit] = wokeItself ? [.yawn, .stretch] : []
+        wokeItself = false
+        life = Task {
+            var habits = PetHabits()
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(first.isEmpty ? .random(in: 3...8) : 0.6))
+                guard !Task.isCancelled else { return }
+                guard isAtEase else { continue }
+                let now = CACurrentMediaTime()
+                if !first.isEmpty { habits.did(first[0], at: now) }
+                guard let habit = first.isEmpty ? habits.next(at: now, luck: .random(in: 0..<1)) : first.removeFirst() else { continue }
+                let act = PetHabitAct(habit: habit, from: Date())
+                model.habit = act
+                try? await Task.sleep(for: .seconds(habit.seconds))
+                if model.habit == act { model.habit = nil }
             }
         }
-        rest = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.restAfter, execute: work)
+    }
+
+    /// Nothing else is going on, and nobody is about to click it.
+    private var isAtEase: Bool {
+        awake && Self.quiet.contains(mood) && !Self.isStill && !talk.isBusy && !model.isChatting && !model.hovering && !model.held && !box.isOpen && !NeedsYouPanel.shared.isOpen
+            && model.act == nil && model.change == nil && model.stance == nil && model.feeling == nil && model.talk == nil
     }
 
     /// Never behind another window, or with the display asleep.
@@ -556,6 +663,7 @@ final class PetOrb: NSObject {
         let moving = awake && isShown && panel?.occlusionState.contains(.visible) == true
         if model.moving != moving { model.moving = moving }
         watch(moving && model.geared)
+        live(moving && model.geared)
     }
 
     /// Stroked with the pointer: it loves that, and a lot of it tickles.
@@ -572,7 +680,10 @@ final class PetOrb: NSObject {
         // Aloud at most once in 20 seconds.
         guard isFree, now.timeIntervalSince(tickled) > 20 else { return _ = Task { await perform(.laugh) } }
         tickled = now
-        talk.play([.say("Hey! That tickles!", .laughing), .trick(.laugh)])
+        Task {
+            let line = await PetCore.shared.remark(on: .tickled) ?? "Hey! That tickles!"
+            if isFree { talk.play([.say(line, .laughing), .trick(.laugh)]) }
+        }
     }
 
     // MARK: Talking
@@ -665,6 +776,7 @@ final class PetOrb: NSObject {
         if StudioFeatures.shared.isOn(.secrets) { _ = add("Secrets…", .lock, #selector(openSecrets)) }
         menu.addItem(.separator())
         _ = add("About \(Prefs.petName)…", .pencil, #selector(openAbout))
+        if PetCore.shared.isAllowed { addCore(add("", .automations, #selector(upgradeCore))) }
         _ = add("Hide \(Prefs.petName)", .eye, #selector(hide))
         // Over another app's full screen macOS opens the menu without showing it, while Studio isn't the active app.
         RunLoop.main.perform(inModes: [.eventTracking]) {
@@ -678,6 +790,37 @@ final class PetOrb: NSObject {
     @objc private func toggleGear() {
         let up = !model.geared
         Task { await gear(up) }
+    }
+
+    /// Its item in the menu, for where the upgrade is.
+    private func addCore(_ item: NSMenuItem) {
+        let core = PetCore.shared
+        switch core.state {
+        case _ where !PetCore.canRun:
+            item.title = "Upgrade Pet Core (needs llama.cpp)"
+            item.toolTip = "In a terminal: brew install llama.cpp. Then open Glance Studio again."
+            item.isEnabled = false
+        case .absent, .failed: item.title = "Upgrade Pet Core (\(PetCoreModel.megabytes) MB)…"
+        case .downloading(let part):
+            item.title = "Upgrading Pet Core… \(Int(part * 100))%"
+            item.isEnabled = false
+        case .ready:
+            item.title = "Upgraded Pet Core"
+            item.state = core.isOn ? .on : .off
+        }
+    }
+
+    @objc private func upgradeCore() {
+        if PetCore.shared.state == .ready { return PetCore.shared.toggle() }
+        talk.play([.say("Ooh, a new core! Give me a moment.", .curious)])
+        PetCore.shared.upgrade { [weak self] worked in
+            guard let self, self.isShown, !self.talk.isBusy else { return }
+            if worked {
+                self.talk.play([.say("Whoa. I feel so much smarter!", .surprised), .trick(.flip)])
+            } else if case .failed(let why) = PetCore.shared.state {
+                self.talk.muse("The upgrade didn't work: \(why)")
+            }
+        }
     }
 
     @objc private func openNeedsYou() { NeedsYouPanel.shared.open() }

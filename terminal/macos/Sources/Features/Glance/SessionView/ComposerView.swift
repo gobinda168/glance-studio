@@ -34,6 +34,7 @@ struct ComposerView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
+            if !model.awaited.isEmpty { WaitingLine(model: model) }
             if !model.queued.isEmpty || !model.waiting.isEmpty {
                 QueueTray(model: model, edit: edit)
             }
@@ -369,6 +370,41 @@ private struct AttachmentChip: View {
         .padding(.leading, 3)
         .frame(height: 28)
         .background(RoundedRectangle(cornerRadius: 7).fill(StudioColors.chip))
+    }
+}
+
+/// Claude has answered, but goes on by itself when what it left running ends: without this the chat looks finished. A
+/// pulse, not the spinner: Claude isn't working. Replica: waiting.{js,css}.
+private struct WaitingLine: View {
+    let model: SessionViewModel
+
+    var body: some View {
+        // Read again each second: Claude may have quit since.
+        SwiftUI.TimelineView(.periodic(from: .now, by: 1)) { now in
+            let jobs = model.awaited
+            if !jobs.isEmpty {
+                HStack(alignment: .top, spacing: 10) {
+                    PulseDot().frame(width: 12, height: 20)
+                    VStack(spacing: 0) {
+                        ForEach(jobs) { job in
+                            HStack(spacing: 16) {
+                                (Text(job.id == jobs[0].id ? "Waiting for " : "").foregroundStyle(StudioColors.body)
+                                    + Text(job.name).font(.studio(13, .medium)).foregroundStyle(StudioColors.ink))
+                                    .lineLimit(1).truncationMode(.tail).frame(maxWidth: .infinity, alignment: .leading)
+                                if let since = job.since {
+                                    Text(playTime(now.date.timeIntervalSince(since))).font(.studioMono(11.5)).monospacedDigit().foregroundStyle(StudioColors.muted)
+                                }
+                            }
+                            .frame(height: 20)
+                        }
+                    }
+                }
+                .font(.studio(13))
+                .padding(.horizontal, 14).padding(.vertical, 6)
+                .help(jobs.count > 1 ? "Claude goes on by itself when they are done" : "Claude goes on by itself when it is done")
+                .accessibilityElement(children: .combine)
+            }
+        }
     }
 }
 

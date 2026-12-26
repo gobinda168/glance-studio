@@ -39,7 +39,7 @@ public enum ResponseStyle: String, CaseIterable, Sendable {
   case claudeDefault
   /// Glance Humanize (styles/humanize.md): outcome first, plain words, diagrams when they help.
   case humanize
-  /// Glance Short (styles/short.md): the answer in a line, a small picture, the choices with what is for and against each.
+  /// Glance Short (styles/short.md): the answer in a line, a short explanation, a small picture, the choices with what is for and against each.
   case short
 
   public static let defaultStyle = ResponseStyle.claudeDefault
@@ -67,7 +67,7 @@ public enum ResponseStyle: String, CaseIterable, Sendable {
     case .claudeDefault: "Claude's own voice. Nothing added."
     case .humanize: "Outcome first, plain language, diagrams when they help. Same tools and permissions. "
       + "Applies to new Claude sessions. It replaces an output style you picked with /output-style."
-    case .short: "The answer in a sentence or two, with a small picture. The steps stay one click away. Uses fewer tokens. "
+    case .short: "The answer first, then a short explanation and a small picture. The steps stay one click away. "
       + "Applies to new Claude sessions in terminals. It replaces an output style you picked with /output-style."
     }
   }

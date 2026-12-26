@@ -70,25 +70,27 @@ public struct PetDragonLook: Equatable, Sendable {
   public var lid = 1.0
   /// The head's height, its nod in degrees and the jaw's.
   public var lift = 1.0, nod = 0.0, jaw = 0.0
-  public var wings = 0.9
+  /// Folded while nothing much happens.
+  public var wings = 0.14
   /// Where it looks, when that isn't at the pointer.
   public var look: CGVector?
 
   public init(_ mood: PetMood) {
     switch mood {
-    case .idle, .speaking, .meeting: break
+    case .idle, .meeting: break
+    case .speaking: wings = 0.5
     case .thinking: nod = 13; look = CGVector(dx: -0.6, dy: -1)
     case .reading: nod = -9; lid = 0.8; look = CGVector(dx: -0.4, dy: 1)
     case .listening: lid = 1.2; nod = 7
     case .waiting: lid = 1.2
-    case .surprised: lid = 1.3; jaw = 13
+    case .surprised: lid = 1.3; jaw = 13; wings = 0.9
     case .curious: nod = 9; lid = 1.1
-    case .done: eye = .happy; jaw = 6; nod = 5
-    case .laughing: eye = .happy; jaw = 17; nod = 9
+    case .done: eye = .happy; jaw = 6; nod = 5; wings = 0.9
+    case .laughing: eye = .happy; jaw = 17; nod = 9; wings = 0.9
     case .error: lift = 0.72; nod = -10; lid = 0.7
     case .sulky: lift = 0.8; nod = -8; lid = 0.5
     case .sleeping: lift = 0.12; lid = 0; nod = -4; wings = 0.12
-    case .love: eye = .heart; jaw = 5
+    case .love: eye = .heart; jaw = 5; wings = 0.9
     case .dizzy: eye = .swirl; jaw = 8
     case .dead: eye = .cross; jaw = 14
     }

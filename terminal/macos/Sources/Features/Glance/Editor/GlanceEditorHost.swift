@@ -10,12 +10,28 @@ enum GlanceEditorHost {
     static func openFromTerminal(_ text: String) -> Bool {
         guard let window = NSApp.keyWindow,
               let terminal = window.windowController as? BaseTerminalController else { return false }
+        if let surface = terminal.focusedSurface, openBeside(text, relativeTo: terminal.glanceDirectory, terminal: surface) { return true }
         return open(text, relativeTo: terminal.glanceDirectory, from: window)
     }
 
     /// A file named in a Glance reply was clicked. `directory` is the folder the pane follows.
     static func openFromPane(_ text: String, from window: NSWindow, directory: String?) -> Bool {
         open(text, relativeTo: directory, from: window)
+    }
+
+    /// A document in the side panel of `terminal`. False for what opens elsewhere, or isn't there.
+    static func openBeside(_ text: String, relativeTo directory: String?, terminal: Ghostty.SurfaceView) -> Bool {
+        guard BrowserColumn.isEnabled, let path = file(text, relativeTo: directory), PanelFile(path: path) != nil else { return false }
+        BrowserColumn.open(URL(fileURLWithPath: path), from: terminal)
+        return true
+    }
+
+    /// The path of the file a link names, when it is there.
+    static func file(_ text: String, relativeTo directory: String?) -> String? {
+        let link = PathLinks.parse(text)
+        return [directory, directory.map { ProjectRoot.find(from: $0) }].lazy
+            .compactMap { PathLinks.resolve(link.path, relativeTo: $0) }
+            .first { FileManager.default.fileExists(atPath: $0) }
     }
 
     private static func open(_ text: String, relativeTo directory: String?, from window: NSWindow) -> Bool {

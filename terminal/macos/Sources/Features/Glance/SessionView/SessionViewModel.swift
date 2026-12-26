@@ -21,8 +21,8 @@ final class SessionViewModel: ObservableObject {
     /// The calm page: worked out when the transcript, the checks or what is open changes, not on every redraw.
     @Published private(set) var calm = CalmTurns.Page()
     private var calmOpen: Set<String> = []
-    private var calmEarlier = false
     private var checksToken: AnyCancellable?
+    private var prToken: AnyCancellable?
     static var hasCalm: Bool { StudioFeatures.shared.isOn(.commandCenter) }
     @Published private(set) var prompt: PendingPrompt?
     @Published private(set) var branch: String?
@@ -30,12 +30,22 @@ final class SessionViewModel: ObservableObject {
     @Published var queued: [String] = []
     /// Messages typed while Claude works. The first goes in when Claude's turn ends, unless the user stopped Claude.
     @Published private(set) var waiting: [WaitingMessage] = []
-    /// What Claude is writing right now, read off the terminal: the transcript only gets a reply once it's finished.
-    @Published private(set) var liveReply: String?
+    /// What Claude is writing right now, as glance-replies sends it: the transcript only gets a message once it's finished.
+    @Published private(set) var live: LiveText?
+    struct LiveText: Equatable {
+        /// nil while nothing of it can be drawn yet.
+        var text: String?
+        /// No tool after it, as far as anyone can tell.
+        var isAnswer: Bool
+    }
+    /// The tool whose call Claude is writing: an edit takes seconds to write and no time to run.
+    private var nextTool: TimelineRow?
     /// The questions the newest finished reply ends with, for the composer to offer answers.
     @Published private(set) var followUps: [String] = []
     /// The user stopped Claude: what's waiting stays until they send it or type again.
     @Published private(set) var stoppedByUser = false
+    /// Stop was pressed here and the turn hasn't ended yet. Stopped in the terminal, the question is left there to edit.
+    private var stopping = false
     /// Claude Code's footer as last read: the permission mode and effort as they are now.
     @Published private(set) var footer: SessionFooter?
     /// A permission mode switch is pressing keys.
@@ -58,6 +68,8 @@ final class SessionViewModel: ObservableObject {
     /// The `claude` process of the linked session, the key to its windows in the Glance browser (it outlives `/clear`).
     /// Found off the main thread when the link changes; nil until then, outside Claude, or when nothing knows it.
     @Published private(set) var claudePID: Int32?
+    /// `claude attach` shows a session that runs in another process, so its own age says nothing about the jobs.
+    private var isAttached = false
 
     // MARK: A finished worktree's recap (command center)
 
@@ -117,9 +129,7 @@ final class SessionViewModel: ObservableObject {
     /// The reply the follow-up questions are from, and the one whose questions the user dismissed.
     private var followUpsReply: String?
     private var dismissedFollowUps: String?
-    /// The live reply's lines so far (a long one scrolls its start off the screen), and the read that keeps them.
-    private var liveLines: [String] = []
-    private var livePoll: Task<Void, Never>?
+    private var liveToken: AnyCancellable?
     private var pwdToken: AnyCancellable?
     /// The sessions Summarize with Claude asked for and is waiting on.
     private var summaryQueue: [SessionLink] = []
@@ -161,11 +171,18 @@ final class SessionViewModel: ObservableObject {
             guard let self, !on, !self.flippingToTerminal else { return }
             self.returnAfter = nil
         }
+        liveToken = LiveWordsFeed.shared.words.sink { [weak self] words in
+            MainActor.assumeIsolated { if words.session == self?.link?.sessionID, self?.refreshLive() == true { self?.refreshCalm() } }
+        }
         relink()
         reprompt()
         proof.attach(self)
         checksToken = proof.$record.map { $0?.checks ?? [] }.removeDuplicates().sink { [weak self] checks in
             MainActor.assumeIsolated { self?.refreshCalm(checks: checks) }
+        }
+        prToken = proof.$pr.dropFirst().removeDuplicates().sink { [weak self] _ in
+            // `$pr` publishes before the value changes: look once it has.
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.refreshCalm() } }
         }
         assets.attach(self)
         followPwd()
@@ -187,6 +204,8 @@ final class SessionViewModel: ObservableObject {
         observers = []
         modeToken = nil
         checksToken = nil
+        prToken = nil
+        liveToken = nil
         loadCancel?.cancel()
         reloadWork?.cancel()
         feed.onChange = nil
@@ -220,16 +239,18 @@ final class SessionViewModel: ObservableObject {
         blocks = []
         calm = CalmTurns.Page()
         calmOpen = []
-        calmEarlier = false
         finishedReplies = []
         queued = []
         queuedMarks = []
-        stopLivePoll()
+        live = nil
+        nextTool = nil
         followUps = []
         followUpsReply = nil
         footer = nil
         modeFailure = nil
         returnAfter = nil
+        // The same transcript again (Claude restarted in place, a compact): `follow` alone would leave the page just cleared empty.
+        feed.stop()
         feed.follow(next?.transcriptPath, root: next?.cwd)
         refreshFolderFacts()
         refreshClaudePID()
@@ -284,13 +305,23 @@ final class SessionViewModel: ObservableObject {
         let foreground = controller?.surfaceTree.first(where: { $0.id == surface })?.surfaceModel?.foregroundPID.flatMap(Int32.init(exactly:))
         DispatchQueue.global(qos: .utility).async { [weak self] in
             let pid = SessionClaudePID.find(foregroundPID: foreground, sessionID: next.sessionID, cwd: next.cwd)
+            let attached = pid.flatMap { ProcessArguments.read(pid: Int($0)) }?.arguments.contains("attach") == true
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    guard let self, self.pidLookups == lookup, self.claudePID != pid else { return }
-                    self.claudePID = pid
+                    guard let self, self.pidLookups == lookup else { return }
+                    self.isAttached = attached
+                    if self.claudePID != pid { self.claudePID = pid }
                 }
             }
         }
+    }
+
+    /// What Claude waits for while it is quiet. A job ends with the Claude that started it, and the transcript only says
+    /// so at the next message.
+    var awaited: [BackgroundJob] {
+        guard !timeline.live.working, prompt == nil, !timeline.jobs.isEmpty, let claudePID,
+              let started = GlanceCore.ProcessTree.started(claudePID) else { return [] }
+        return isAttached ? timeline.jobs : timeline.jobs.filter { $0.since.map { $0 > started } ?? true }
     }
 
     private func reprompt() { prompt = NeedsYouStudio.shared.prompt(forSurface: surface) }
@@ -300,6 +331,7 @@ final class SessionViewModel: ObservableObject {
         blocks = TimelineLayout.blocks(t.rows)
         let finished = ExplainerTurns.finishedReplies(t.rows, working: t.live.working)
         if finished != finishedReplies { finishedReplies = finished }
+        refreshLive()
         refreshCalm()
         // Command may be closed: what this reply suggested is saved all the same.
         if !t.live.working, StudioFeatures.shared.tasksOn, let link {
@@ -329,12 +361,16 @@ final class SessionViewModel: ObservableObject {
             returnAfter = nil
             if let controller { GlanceMode.set(true, in: controller) }
         }
-        if t.live.working { startLivePoll() } else { stopLivePoll() }
-        if let shown = liveReply, LiveReply.landed(shown, prose: Self.newestProse(t)) { liveReply = nil }
         refreshFollowUps(t)
         if !t.live.working { refreshFolderFacts() }
         if wasWorking && !t.live.working {
             assets.claudeWentIdle()
+            refreshClaudePID()
+            if stopping {
+                stopping = false
+                let question = t.rows.reversed().lazy.compactMap { if case .user(let text, _) = $0.kind { text } else { nil } }.first
+                SessionInput.clear(question ?? "", in: surface)
+            }
             sendNextWaiting()
         }
         wasWorking = t.live.working
@@ -347,22 +383,13 @@ final class SessionViewModel: ObservableObject {
     private func refreshCalm(checks: [ProofCheckRun]? = nil) {
         guard Self.hasCalm else { return }
         let checks = checks ?? proof.record?.checks ?? []
-        var next = CalmTurns.page(blocks, ended: timeline.endedTurns, open: calmOpen, earlier: calmEarlier, checks: checks)
-        // The next question folds the earlier ones again.
-        if calmEarlier, let ask = calm.ask, next.ask != ask {
-            calmEarlier = false
-            next = CalmTurns.page(blocks, ended: timeline.endedTurns, open: calmOpen, earlier: false, checks: checks)
-        }
+        let pr = proof.pr.map { BoardPR(number: $0.number, merged: $0.merged, checks: $0.checks) }
+        let next = CalmTurns.page(blocks, ended: timeline.endedTurns, open: calmOpen, checks: checks, working: timeline.live.working, next: nextTool, pr: pr)
         if next != calm { calm = next }
     }
 
     func toggleSteps(_ key: String) {
         if !calmOpen.insert(key).inserted { calmOpen.remove(key) }
-        refreshCalm()
-    }
-
-    func showEarlier() {
-        calmEarlier = true
         refreshCalm()
     }
 
@@ -372,62 +399,31 @@ final class SessionViewModel: ObservableObject {
         return reply
     }
 
-    /// Code, Test, PR, Merge for this session.
-    var progress: [Peek.Step] {
-        var edited = Set<String>()
-        for row in timeline.rows {
-            if case .tool(_, .edit(let path, _), let result?, false) = row.kind, !result.isError { edited.insert(path) }
-            if case .tool(_, .write(let path, _), let result?, false) = row.kind, !result.isError { edited.insert(path) }
-        }
-        // shortcut: git's count isn't by session here, so a committed file can stand for another's; ask git which files if that shows.
-        return Peek.steps(dots: SessionBoard.dots(record: proof.record, setup: proof.setup.setup),
-                          pr: proof.pr.map { BoardPR(number: $0.number, merged: $0.merged, checks: $0.checks) },
-                          files: min(edited.count, changes?.files ?? 0), busy: timeline.live.working || prompt != nil,
-                          ready: proof.pill == .ready && !timeline.live.working && prompt == nil)
-    }
-
     // MARK: The reply being written
 
-    /// While Claude works, its screen is read a few times a second for the reply it's writing. Only while this tab shows
-    /// the Glance view: the terminal shows the same thing itself.
-    private func startLivePoll() {
-        guard livePoll == nil else { return }
-        livePoll = Task { [weak self] in
-            while !Task.isCancelled, self != nil {
-                self?.readLiveReply()
-                try? await Task.sleep(for: Self.livePollInterval)
+    /// The newest words of this turn that the transcript doesn't have yet. Their row takes over in the same update, with the
+    /// same text. True when the tool Claude writes changed.
+    @discardableResult private func refreshLive() -> Bool {
+        var next: LiveText?, tool: TimelineRow?
+        if timeline.live.working, let link, let newest = LiveWordsFeed.shared.newest(in: link.sessionID),
+           newest.at > timeline.rows.last(where: \.startsTurn)?.time ?? .distantPast {
+            let words = newest.words
+            // The answer stays until the turn ends: its row alone doesn't say yet that it is the last one.
+            if words.done && words.isAnswer || !words.landed(newestProse), !words.text.isEmpty { next = LiveText(text: words.shown, isAnswer: words.isAnswer) }
+            let known = timeline.rows.contains { row in
+                guard row.parent == nil, case .tool = row.kind, let time = row.time else { return false }
+                return time >= newest.at
             }
+            if !known { tool = words.tool?.row(root: link.cwd) }
         }
-    }
-
-    private func stopLivePoll() {
-        livePoll?.cancel()
-        livePoll = nil
-        liveLines = []
-        if liveReply != nil { liveReply = nil }
-    }
-
-    private static let livePollInterval: Duration = .milliseconds(250)
-
-    private func readLiveReply() {
-        // Only the split Hyperviz shows reads its screen; the tab's other splits catch up from their transcripts.
-        guard controller?.showsGlance(of: surface) == true, controller?.window?.occlusionState.contains(.visible) == true,
-              let view = (NSApp.delegate as? AppDelegate)?.findSurface(forUUID: surface),
-              let text = SurfaceScreen.visibleText(view) else { return }
-        guard let screen = LiveReply.parse(screen: text) else {
-            liveLines = []
-            if liveReply != nil { liveReply = nil }
-            return
-        }
-        liveLines = LiveReply.merge(liveLines, screen)
-        let next = LiveReply.text(liveLines, width: screen.width)
-        let shown = next.isEmpty || LiveReply.landed(next, prose: Self.newestProse(timeline)) ? nil : next
-        if shown != liveReply { liveReply = shown }
+        if next != live { live = next }
+        defer { nextTool = tool }
+        return tool != nextTool
     }
 
     /// The newest prose of the turn in progress; nil once a prompt is newer.
-    private static func newestProse(_ t: SessionTimeline) -> String? {
-        for row in t.rows.reversed() {
+    private var newestProse: String? {
+        for row in timeline.rows.reversed() where row.parent == nil {
             switch row.kind {
             case .prose(let markdown): return markdown
             case .user: return nil
@@ -552,7 +548,10 @@ final class SessionViewModel: ObservableObject {
     func askClaude(_ prompt: String) -> Bool { send(prompt) }
 
     func stop() {
-        if SessionInput.interrupt(surface) { stoppedByUser = true }
+        if SessionInput.interrupt(surface) {
+            stoppedByUser = true
+            stopping = true
+        }
     }
     func startClaude() {
         if SessionInput.startClaude(in: surface) { claudeLaunched() }

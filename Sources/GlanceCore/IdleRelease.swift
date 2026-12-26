@@ -13,6 +13,8 @@ public final class IdleRelease {
     self.release = release
   }
 
+  public var isInUse: Bool { uses > 0 }
+
   public func begin() {
     uses += 1
     pending?.cancel()

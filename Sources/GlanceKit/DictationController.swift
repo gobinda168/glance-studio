@@ -99,6 +99,28 @@ public final class DictationController {
   /// Listened, and there were no words.
   static let nothingHeard = "Didn't catch that"
 
+  /// The words so far, made out while the user is quiet: if that was the end, `release` has them already.
+  private var guess: Task<String, Error>?
+  public private(set) var guessed: String?
+
+  /// True when the user went quiet, false when they talk on.
+  public func guess(_ on: Bool) {
+    guess?.cancel()
+    (guess, guessed) = (nil, nil)
+    guard on, holdActive, localCapture else { return }
+    let task = words(in: audio)
+    guess = task
+    Task { [weak self] in
+      guard let text = try? await task.value, let self, self.guess == task else { return }
+      self.guessed = DictationText.finalize(text)
+    }
+  }
+
+  private func words(in audio: [Data]) -> Task<String, Error> {
+    let samples = PCM.floats(int16LE: audio.reduce(into: Data()) { $0.append($1) })
+    return Task { try await MeetingSpeechModels.shared.transcribe(samples, language: MeetingSpeechModels.spoken) }
+  }
+
   /// It came up: the words are made out (too short a press is dropped).
   public func release() { apply(gesture.fnUp(at: Self.now)) }
 
@@ -159,7 +181,8 @@ public final class DictationController {
         return
       }
       guard let key = KeychainStore.elevenLabs.read() else {
-        return abort("Voice answers need the speech model. Download it in Settings → Orb Channel.")
+        return abort(SpeechProviders.permissionNotice(.elevenLabs)
+          ?? "Voice answers need the speech model. Download it in Settings → Orb Channel.")
       }
       localCapture = false
       diverted.began()
@@ -177,7 +200,7 @@ public final class DictationController {
       return
     }
     guard let key = KeychainStore.elevenLabs.read() else {
-      abort("Add your ElevenLabs key in Glance Settings")
+      abort(SpeechProviders.permissionNotice(.elevenLabs) ?? "Add your ElevenLabs key in Glance Settings")
       return
     }
     holdActive = true
@@ -209,7 +232,8 @@ public final class DictationController {
       stopTick()
       endHold()
       audio.append(mic.stop())
-      let samples = PCM.floats(int16LE: audio.reduce(into: Data()) { $0.append($1) })
+      let heard = audio, early = guess
+      (guess, guessed) = (nil, nil)
       audio.removeAll()
       awaitingFinal = true
       // The words belong to this hold: once it's cancelled (or a new one took over) they go nowhere.
@@ -217,8 +241,10 @@ public final class DictationController {
       target?.transcribing()
       Task { [weak self] in
         do {
-          let text = try await MeetingSpeechModels.shared.transcribe(samples, language: MeetingSpeechModels.spoken)
+          var text = try? await early?.value
           guard let self, self.diverted === target else { return }
+          if text?.isEmpty != false { text = try await self.words(in: heard).value }
+          guard let text, self.diverted === target else { return }
           self.finishDiverted(DictationText.finalize(text))
         } catch {
           guard let self, self.diverted === target else { return }
@@ -337,6 +363,7 @@ public final class DictationController {
     finalTimeout?.cancel()
     finalTimeout = nil
     streaming = false
+    guess(false)
     mic.stop()
     client?.close()
     client = nil

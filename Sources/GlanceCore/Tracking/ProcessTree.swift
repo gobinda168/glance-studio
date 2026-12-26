@@ -17,6 +17,12 @@ public enum ProcessTree {
     return parent
   }
 
+  /// When the process started; nil when it is gone.
+  public static func started(_ pid: Int32) -> Date? {
+    guard let start = info(pid)?.kp_proc.p_starttime else { return nil }
+    return Date(timeIntervalSince1970: Double(start.tv_sec) + Double(start.tv_usec) / 1_000_000)
+  }
+
   /// The process's short name (`p_comm`, e.g. "claude"), not its executable's file name.
   public static func name(of pid: Int32) -> String? {
     guard var info = info(pid) else { return nil }

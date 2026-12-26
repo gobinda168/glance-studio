@@ -49,14 +49,21 @@ public enum Feature: String, CaseIterable, Sendable {
   case tasks
   /// The Needs you panel, and the pet orb that opens it (the same spec, §3 and §4). Needs Tasks and Claude Needs You.
   case pet
+  /// Memory: what the user and their agents wrote in past sessions, for every agent to search (spec
+  /// 2026-12-25-agent-memory-design.md).
+  case memory
+  /// Upgraded pet core: a small model on this Mac for the pet's small talk, and a quick Claude for its questions
+  /// (`PetCore`). An experiment: needs Homebrew's llama.cpp.
+  case petCore
 
-  /// Generally available: in every build, and off the Develop menu. All of them are since
+  /// Generally available: in every build, and off the Develop menu. All but Memory and the pet core are since
   /// 0.1.0-beta.19 (2026-12-24); a new unpolished feature starts at `false`.
   public var isGA: Bool {
     switch self {
     case .browser, .agents, .automations, .tools, .journal, .cloud, .notifications, .usage, .meetingNotes, .tickets,
          .orbChannel, .needsYou, .secrets, .tabGroups, .summaries, .worktrees, .commandCenter, .explainerMode,
          .browserColumn, .tasks, .pet: true
+    case .memory, .petCore: false
     }
   }
 
@@ -84,6 +91,8 @@ public enum Feature: String, CaseIterable, Sendable {
     case .browserColumn: "Browser Column"
     case .tasks: "Tasks Board"
     case .pet: "Needs You Panel and Pet Orb"
+    case .memory: "Memory"
+    case .petCore: "Upgraded Pet Core"
     }
   }
 

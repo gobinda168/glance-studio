@@ -67,6 +67,12 @@ extension Prefs {
     PetCharacter(name: petName, nature: petNature, about: petAbout.trimmingCharacters(in: .whitespacesAndNewlines), memory: petMemory)
   }
 
+  /// The upgraded core (`PetCore`), once its model is there.
+  static var petCoreOn: Bool {
+    get { defaults.bool(forKey: "petCoreOn") }
+    set { defaults.set(newValue, forKey: "petCoreOn") }
+  }
+
   /// nil until the user moves it.
   public static var petPlace: PetPlace? {
     get { defaults.data(forKey: "petPlace").flatMap { try? JSONDecoder().decode(PetPlace.self, from: $0) } }

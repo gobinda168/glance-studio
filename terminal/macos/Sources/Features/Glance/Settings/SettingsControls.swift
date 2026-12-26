@@ -84,9 +84,14 @@ struct SettingsKeyField: View {
         let name = model.provider.displayName
         let placeholder = !model.hasSavedKey ? "Paste your \(name) API key"
             : model.savedKeyMask.map { "Saved \($0). Paste a new key to replace it." }
-            ?? "Saved in Keychain. Paste a new key to replace it."
+            ?? "Saved on this Mac. Allow it, or paste it again."
         let typed = !APIKey.normalized(model.keyInput).isEmpty
         VStack(alignment: .leading, spacing: 10) {
+            if model.needsPermission {
+                Text("Glance has a new signature, so macOS wants your OK before it can use the \(name) key you saved. "
+                    + "Click Allow, type your Mac password and choose Always Allow. It asks this once.")
+                    .font(.studio(12)).foregroundStyle(StudioColors.body).fixedSize(horizontal: false, vertical: true)
+            }
             HStack(spacing: 8) {
                 Group {
                     if model.revealKey {
@@ -111,7 +116,7 @@ struct SettingsKeyField: View {
             }
             HStack(spacing: 8) {
                 StudioButton(title: "Save", style: .primary, enabled: typed, height: 28) { model.save() }
-                StudioButton(title: "Test", enabled: model.hasSavedKey || typed, height: 28) { model.test() }
+                StudioButton(title: model.needsPermission && !typed ? "Allow" : "Test", enabled: model.hasSavedKey || typed, height: 28) { model.test() }
                 if model.hasSavedKey {
                     StudioButton(title: "Remove", style: .quiet, height: 28) { model.remove() }
                 }

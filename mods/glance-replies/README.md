@@ -10,7 +10,8 @@ Claude Code's own renderer leaves raw:
 | `> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]` | a callout with a coloured bar and label (theme colours) |
 | `- [ ]` / `- [x]` | `○` / green `✓` rows, done ones dim |
 | a closed ` ```mermaid ` fence | the diagram as box art (beautiful-mermaid's ASCII renderer), or the code if it can't be read |
-| a closed code fence | Claude Code's highlighted code under a `lang  ⧉ Copy` row; a command (a `!` line, or a bash / sh / shell / zsh fence) also gets `▶ Run` |
+| a closed ` ```flow `, ` ```options ` or ` ```suggest ` fence (`short.js`) | boxes joined by arrows, a card per choice (pressing one writes its name in the prompt), a list of noticed work; one that doesn't fit the rules shows as code |
+| any other closed code fence | Claude Code's highlighted code under a `lang  ⧉ Copy` row; a command (a `!` line, or a bash / sh / shell / zsh fence) also gets `▶ Run` |
 | a `>` quote (often a drafted message) | a quote bar with `⧉ Copy` under it |
 | `---` after a blank line | a rule |
 

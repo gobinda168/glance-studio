@@ -15,7 +15,7 @@ struct PeekPromptView: View {
                     .font(.studio(13.5, .semibold)).foregroundStyle(StudioColors.ink)
                     .fixedSize(horizontal: false, vertical: true)
                 if item.way == .dialog, let plan = BoardPromptGuard.plan(prompt) {
-                    GlanceMarkdown(markdown: plan, size: 13, lineSpacing: 4) { _ in }
+                    GlanceMarkdown(markdown: plan, size: 13, lineSpacing: 4, open: nil)
                 } else if !prompt.screen.detail.isEmpty {
                     BoardPromptDetail(prompt: prompt).id(prompt.call.id)
                 }

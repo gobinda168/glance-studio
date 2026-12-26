@@ -1,24 +1,23 @@
 import Testing
 @testable import GlanceCore
 
-private let everyFeature: Set<Feature> = [.browser, .agents, .automations, .tools, .journal, .cloud, .notifications, .usage, .meetingNotes, .tickets,
+private let released: Set<Feature> = [.browser, .agents, .automations, .tools, .journal, .cloud, .notifications, .usage, .meetingNotes, .tickets,
         .orbChannel, .needsYou, .secrets, .tabGroups, .summaries, .worktrees, .commandCenter, .explainerMode, .browserColumn, .tasks, .pet]
 
-@Test func everyFeatureIsGA() {
-  #expect(Set(Feature.allCases) == everyFeature)
-  #expect(Feature.unreleased.isEmpty)
+@Test func everyFeatureButMemoryAndThePetCoreIsGA() {
+  #expect(Set(Feature.allCases) == released.union([.memory, .petCore]))
+  #expect(Feature.unreleased == [.memory, .petCore])
 }
 
-@Test func aReleaseBuildHasEveryFeature() {
-  #expect(Feature.enabled(development: false, choices: [:]) == everyFeature)
-  // The Develop menu's choices don't switch off a GA feature.
-  #expect(Feature.enabled(development: false, choices: [.browser: false, .tools: false]) == everyFeature)
+@Test func aReleaseBuildHasTheGAFeaturesWhateverTheMenuSays() {
+  #expect(Feature.enabled(development: false, choices: [:]) == released)
+  #expect(Feature.enabled(development: false, choices: [.browser: false, .tools: false, .memory: true]) == released)
 }
 
-@Test func aDevelopmentBuildHasEveryGAFeatureWhateverTheMenuSays() {
-  #expect(Feature.enabled(development: true, choices: [:]) == everyFeature)
-  #expect(Feature.enabled(development: true, choices: [.browser: false, .journal: false]) == everyFeature)
-  #expect(Feature.enabled(development: true, choices: [.agents: false, .tools: false]) == everyFeature)
+@Test func aDevelopmentBuildHasTheRestTooUnlessItIsSwitchedOff() {
+  #expect(Feature.enabled(development: true, choices: [:]) == released.union([.memory, .petCore]))
+  #expect(Feature.enabled(development: true, choices: [.browser: false, .journal: false]) == released.union([.memory, .petCore]))
+  #expect(Feature.enabled(development: true, choices: [.agents: false, .memory: false, .petCore: false]) == released)
 }
 
 @Test func aGAFeatureIsOnInEveryBuildWhateverTheMenuSays() {
@@ -32,7 +31,7 @@ private let everyFeature: Set<Feature> = [.browser, .agents, .automations, .tool
 @Test func everyFeatureHasATitle() {
   #expect(Feature.allCases.map(\.title)
     == ["Browser", "Agents", "Automations", "Tools", "Journal", "Glance Cloud", "Notifications", "Usage",
-        "Meeting Notes", "Tickets", "Orb Channel", "Claude Needs You", "Secrets", "Tab Groups", "Summaries", "Worktrees", "Command Center", "Explainer Mode", "Browser Column", "Tasks Board", "Needs You Panel and Pet Orb"])
+        "Meeting Notes", "Tickets", "Orb Channel", "Claude Needs You", "Secrets", "Tab Groups", "Summaries", "Worktrees", "Command Center", "Explainer Mode", "Browser Column", "Tasks Board", "Needs You Panel and Pet Orb", "Memory", "Upgraded Pet Core"])
 }
 
 @Test func aSwitchSavedForChatsOrJiraAndConfluenceCountsForTheBrowser() {

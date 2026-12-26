@@ -27,14 +27,15 @@ public struct PetDragonRig: Sendable {
   private typealias M = PetRig
 
   public init(_ pose: PetDragonPose, stance: PetStance, trick: PetTrick?) {
-    let gear = pose.gear, t = Float(pose.time), rad = Float.pi / 180, dir = Float(pose.facing), near: Float = dir >= 0 ? 1 : -1
+    let gear = pose.gear, t = Float(pose.time), rad = Float.pi / 180, dir = Float(pose.facing), fly = Float(pose.fly), near: Float = dir >= 0 ? 1 : -1
     // Lying down it makes room for the badge.
     let lying = trick == .dead ? Float(stance.tilt / 98) : 0, rise = Float(smooth(gear.p, 0.12, 0.49))
     let wide = Float(stance.scale.width), tall = Float(stance.scale.height)
     var stage = M.move(Float(stance.x) - 24 * lying, Float(stance.y) - 6, 0) * M.turn(z: trick == .flip || lying != 0 ? 0 : -Float(stance.tilt) * rad)
-    stage = stage * M.move(0, -44, 0) * M.size(wide, tall, wide) * M.turn(y: -0.49 * dir * Float(smooth(gear.p, 0.15, 0.55)) + Float(stance.turn)) * M.size(0.95, 0.95, 0.95)
+    stage = stage * M.move(0, -44, 0) * M.size(wide, tall, wide) * M.turn(y: -(0.49 + 0.52 * fly) * dir * Float(smooth(gear.p, 0.15, 0.55)) + Float(stance.turn)) * M.size(0.95, 0.95, 0.95)
     // Tricks in the air go round its chest, grounded ones scale from the soles of its feet.
-    stage = stage * M.move(0, 54 - 18 * lying, 0) * M.turn(z: 1.6 * lying * near) * M.turn(x: Float(pose.pitch)) * M.move(0, -54, 0)
+    stage = stage * M.move(0, 54 - 18 * lying, 0) * M.turn(z: 1.6 * lying * near) * M.turn(x: Float(pose.pitch))
+      * M.size(1 - 0.11 * fly, 1 - 0.11 * fly, 1 - 0.11 * fly) * M.move(0, -54, 0)
 
     // The body grows under the head, which stays where the ball was. Its feet stay on the ground.
     let size = 0.26 + 0.74 * rise, breadth = 0.38 + 0.62 * rise.squareRoot(), tuck = 17 * (1 - Self.step(rise, 0.015, 0.24))
@@ -43,21 +44,26 @@ public struct PetDragonRig: Sendable {
     let rest = Self.rest, lx = Float(pose.look.dx), ly = Float(pose.look.dy), low = Float(1 - pose.lift), twist = Float(pose.twist), tail = Float(pose.tail), breath = sin(t * 1.5)
     var turns = [simd_float4x4](repeating: matrix_identity_float4x4, count: 25)
     for (i, bend) in [Float(0), 0.1, 0.34, 0.62, 0.78].enumerated() {
-      turns[i] = Self.turn(ly * 0.032 - 0.006 * breath * rise + low * bend, lx * 0.055 + twist * 0.17, -lx * 0.013)
+      turns[i] = Self.turn(ly * 0.032 - 0.006 * breath * rise + low * bend + (i > 1 ? 0.105 * fly : 0), lx * 0.055 + twist * 0.17, -lx * 0.013)
     }
-    turns[7] = M.turn(y: 0.39 * (1 - dir))
+    // It leans forward from the hip to fly, and the hind legs stay behind.
+    let lean = 0.57 * fly, wind = max(0, Float(pose.coil)), snap = max(0, -Float(pose.coil))
+    turns[5] = M.turn(x: lean)
+    turns[7] = Self.turn(0.28 * fly + 0.34 * wind + 0.19 * snap, 0.39 * (1 - dir) * (1 - fly), 0)
     for i in 8..<13 {
-      let k = Float(i)
-      turns[i] = Self.turn(0.023 * sin(t * 0.9 - k * 0.5) - 0.34 * (1 - rise), 0.07 * sin(t * 0.8 - k * 0.6) + dir * tail * (i < 11 ? 0.86 : 0.42), 0.03 * sin(t * 0.7 - k * 0.4))
+      let k = Float(i), curl = (i < 11 ? 0.21 : -0.16) * wind - (i < 10 ? 0 : 0.47) * snap - (i < 10 ? -0.05 : 0.59) * fly
+      turns[i] = Self.turn(0.023 * sin(t * 0.9 - k * 0.5) - 0.34 * (1 - rise) + curl, 0.07 * sin(t * 0.8 - k * 0.6) + dir * tail * (i < 11 ? 0.86 : 0.42), 0.03 * sin(t * 0.7 - k * 0.4))
     }
     // The paw on the side it is seen from.
     let first = near > 0 ? 13 : 16, paw = Float(pose.paw)
     turns[first] = Self.turn(-paw, 0, near * 0.85 * paw)
     turns[first + 1] = Self.turn(-1.25 * paw, 0, Float(pose.wag) * paw * 0.45)
+    let treads = Float(pose.knead)
+    if treads > 0 || fly > 0 { for leg in 0..<4 { Self.step(leg, &turns, treads: treads, fly: fly, phase: Float(pose.step), lean: lean) } }
     var bones = turns
     for i in Self.order {
       let up = Self.parent[i]
-      bones[i] = (up.map { bones[$0] * M.move(rest[i] - rest[$0]) } ?? stage * M.move(rest[i])) * turns[i]
+      bones[i] = (up.map { bones[$0] * M.move(i == 5 ? Self.tipped(rest[5] - rest[6], lean) : rest[i] - rest[$0]) } ?? stage * M.move(rest[i])) * turns[i]
     }
     var places = zip(bones, rest).map { $0 * M.move(-$1) }
 
@@ -70,7 +76,8 @@ public struct PetDragonRig: Sendable {
     // ── The head ──
     let headY = 44 / 0.95 + (rest[0].y - 44 / 0.95) * pow(rise, 1.65)
     let neck = bones[0] * M.move(0, (headY - tuck) / size - rest[0].y, -46 * (1 - rise))
-      * Self.turn((0.07 + ly * 0.14 + 0.02 * sin(t * 0.8) - low * 1.62 - Float(pose.nod) * rad) * rise, (-dir * 0.12 + lx * 0.14 + twist * 0.4) * rise, 0)
+      * Self.turn((0.07 + ly * 0.14 + 0.02 * sin(t * 0.8) - low * 1.62 - Float(pose.nod) * rad) * rise - lean - 0.3 * fly,
+                  (-dir * 0.12 + lx * 0.14 + twist * 0.4 + dir * fly * 0.21) * rise, 0)
       * M.size(1.12 / breadth, 1.12 / size, 1.12 / breadth)
     ball = neck * M.size(1 / (0.95 * 1.12), 1 / (0.95 * 1.12), 1 / (0.95 * 1.12))
     let grown = Self.step(Float(gear.morph), 0.1, 0.94), head = neck * M.size(0.65 + 0.35 * grown, 0.48 + 0.52 * grown, 0.43 + 0.57 * grown)
@@ -151,6 +158,27 @@ public struct PetDragonRig: Sendable {
     for k: Float in [0.46, 0.62] { parts.append(frame * M.move(mix(elbow, wrist, t: k)) * lay([0, 0, 1], along: wrist - elbow)) }
     return (wing, parts)
   }
+
+  // MARK: The legs
+
+  /// Each leg, seen from the side, reaches for where its foot goes: up and down on the spot, or tucked in the air. Front elbows fold back, rear knees
+  /// forward, and the foot stays level (the prototype's `stride`, without the run).
+  private static func step(_ leg: Int, _ turns: inout [simd_float4x4], treads: Float, fly: Float, phase: Float, lean: Float) {
+    let first = 13 + 3 * leg, rear = leg > 1, cycle = (phase + (leg % 2 == 1 ? 0.5 : 0) + (rear ? 0.58 : 0)).truncatingRemainder(dividingBy: 1)
+    let lift = pow(sin(.pi * min(max((cycle - 0.36) / 0.64, 0), 1)), 2), parent = rear ? 0 : lean
+    let joint = tipped(rest[first] - rest[6], parent) + rest[6], upper = rest[first + 1] - rest[first], lower = rest[first + 2] - rest[first + 1]
+    let a = simd_length(SIMD2(upper.y, upper.z)), b = simd_length(SIMD2(lower.y, lower.z))
+    let down = joint.y - (rear ? 8 : 10) - 17 * lift * treads - fly * (rear ? 14 : 10), forward = simd_mix(rear ? -27 : 35, rear ? -47 : 34, fly) - joint.z
+    let d = min(max(hypot(forward, down), abs(a - b) + 0.01), a + b - 0.01), base = atan2(forward, down), bend: Float = rear ? 1 : -1
+    func corner(_ v: Float) -> Float { acos(min(max(v, -1), 1)) }
+    let top = atan2(upper.z, -upper.y) - base - bend * corner((a * a + d * d - b * b) / (2 * a * d))
+    let bottom = atan2(lower.z, -lower.y) - base + bend * corner((b * b + d * d - a * a) / (2 * b * d)), much = treads + fly
+    turns[first] = M.turn(x: (top - parent) * much)
+    turns[first + 1] = M.turn(x: (bottom - top) * much)
+    turns[first + 2] = M.turn(x: -bottom * much + treads * lift * 0.42 + fly * (rear ? 1.5 : 0.72))
+  }
+
+  private static func tipped(_ v: SIMD3<Float>, _ by: Float) -> SIMD3<Float> { [v.x, v.y * cos(by) - v.z * sin(by), v.y * sin(by) + v.z * cos(by)] }
 
   // MARK: The skeleton
 

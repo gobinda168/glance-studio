@@ -50,15 +50,18 @@ struct TopBarButton: View {
     var enabled = true
     /// Coral ink: the star of a saved app.
     var lit = false
+    /// The side panel's are smaller and muted at rest.
+    var iconSize: CGFloat = 16
+    var side: CGFloat = 28
     let action: () -> Void
     @State private var hovering = false
 
     var body: some View {
         Button(action: action) {
-            StudioIcon(icon, size: 16)
+            StudioIcon(icon, size: iconSize)
                 .foregroundStyle(!enabled ? StudioColors.muted.opacity(0.45)
-                                 : lit ? StudioColors.coralInk : hovering ? StudioColors.ink : StudioColors.body)
-                .frame(width: 28, height: 28)
+                                 : lit ? StudioColors.coralInk : hovering ? StudioColors.ink : iconSize < 16 ? StudioColors.muted : StudioColors.body)
+                .frame(width: side, height: side)
                 .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .fill(hovering && enabled ? StudioColors.hover : .clear))
                 .contentShape(Rectangle())

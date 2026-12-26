@@ -2,7 +2,7 @@ import Foundation
 import GlanceCore
 
 /// Studio's per-launch Claude Code folders in Caches (`~/Library/Caches/Glance Studio`): `session-links-<pid>` (one per
-/// running Studio, new each launch: no `claude` outlives Studio's shells) and `plugins/glance-humanize`, `plugins/glance-short`
+/// running Studio, new each launch: a `claude` in the background outlives Studio, see `SessionLinkFolder.linkAttached`) and `plugins/glance-humanize`, `plugins/glance-short`
 /// (written fresh from styles/). Prepared in main.swift before the first shell starts.
 public enum StudioClaudeFolders {
   static let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]

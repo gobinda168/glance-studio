@@ -84,6 +84,14 @@ enum BrowserData {
         return configuration
     }
 
+    /// For a page from this Mac: nothing of the Browser's own, and nothing kept.
+    static func localConfiguration() -> WKWebViewConfiguration {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        configuration.preferences.isElementFullscreenEnabled = true
+        return configuration
+    }
+
     static func recordVisit(_ url: URL) {
         guard let history else { return }
         Task.detached(priority: .utility) { try? history.record(url, title: nil, at: Date()) }

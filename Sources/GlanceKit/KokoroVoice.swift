@@ -22,12 +22,48 @@ final class KokoroVoice {
     _ = try await loaded()
   }
 
-  /// One paragraph as playable 24 kHz buffers, and what the lips do meanwhile. Long text is chunked inside FluidAudio.
-  func audio(for text: String, voice: String) async throws -> (buffers: [AVAudioPCMBuffer], lips: PetLips?) {
+  /// Kept loaded until let go of, however long nobody speaks.
+  func hold(_ on: Bool) {
+    guard on else { return idle.end() }
+    idle.begin()
+    // The first words after loading take most of a second: these are for nobody.
+    Task { _ = try? await wav(for: "Hello.", voice: KokoroVoices.defaultVoice.id) }
+  }
+
+  /// What will be said soon, being made while something else is still said.
+  private var ahead: [String: Task<KokoroAneSynthesisResult, Error>] = [:]
+
+  func ready(_ text: String, voice: String) {
+    guard ahead[voice + text] == nil else { return }
+    ahead[voice + text] = Task { try await self.make(text, voice: voice) }
+  }
+
+  /// It won't be said after all.
+  func forget() {
+    ahead.values.forEach { $0.cancel() }
+    ahead.removeAll()
+  }
+
+  private func make(_ text: String, voice: String) async throws -> KokoroAneSynthesisResult {
     idle.begin()
     defer { idle.end() }
-    let result = try await loaded().synthesizeDetailed(text: text, voice: voice)
-    return (AudioBuffers.make(floats: result.samples, sampleRate: Double(result.sampleRate)), Self.lips(result))
+    return try await loaded().synthesizeDetailed(text: text, voice: voice)
+  }
+
+  /// One paragraph as playable 24 kHz buffers, and what the lips do meanwhile. Long text is chunked inside FluidAudio.
+  /// `tight`: without most of the quiet around it (a third of a second before, half a second after).
+  func audio(for text: String, voice: String, tight: Bool = false) async throws -> (buffers: [AVAudioPCMBuffer], lips: PetLips?) {
+    let result = if let made = ahead.removeValue(forKey: voice + text) { try await made.value } else { try await make(text, voice: voice) }
+    let rate = Double(result.sampleRate), heard = tight ? Self.heard(result.samples, rate: rate) : result.samples.indices
+    var lips = Self.lips(result)
+    lips?.skipped = Double(heard.lowerBound) / rate
+    return (AudioBuffers.make(floats: Array(result.samples[heard]), sampleRate: rate), lips)
+  }
+
+  /// The part with a voice in it, and a little around that: a word can start softly, and a sentence needs a breath after it.
+  nonisolated static func heard(_ samples: [Float], rate: Double) -> Range<Int> {
+    guard let first = samples.firstIndex(where: { abs($0) > 0.01 }), let last = samples.lastIndex(where: { abs($0) > 0.01 }) else { return samples.indices }
+    return max(0, first - Int(rate * 0.06))..<min(samples.count, last + Int(rate * 0.2))
   }
 
   /// Nil when the sounds' lengths don't add up to the audio: the loudness moves the mouth then.

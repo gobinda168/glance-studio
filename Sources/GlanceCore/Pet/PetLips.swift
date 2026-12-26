@@ -45,6 +45,8 @@ public struct PetLips: Equatable, Sendable {
 
   public private(set) var marks: [Mark] = []
   public private(set) var end = 0.0
+  /// What was cut off the start of the sound.
+  public var skipped = 0.0
 
   /// From Kokoro's sounds and how many frames each lasts. `frame` is one frame in seconds as it is played.
   public init(sounds: [String], frames: [Int], frame: Double) {
@@ -59,7 +61,7 @@ public struct PetLips: Equatable, Sendable {
 
   /// The mouth at `time`: the shapes around it, averaged, so it glides from one to the next.
   public func mouth(at time: Double) -> CGSize {
-    let half = 0.035, from = time - half, to = time + half
+    let half = 0.035, from = time + skipped - half, to = time + skipped + half
     var size = CGSize.zero, covered = 0.0
     for (index, mark) in marks.enumerated() {
       let next = index + 1 < marks.count ? marks[index + 1].at : max(end, mark.at)
@@ -83,7 +85,11 @@ public struct PetLips: Equatable, Sendable {
 /// Hears where the user stops talking, from the microphone's loudness, for a chat nobody holds a key in.
 public struct SpeechEnd: Sendable {
   public enum Event: Equatable, Sendable { case ended, silence }
-  static let quiet = 1.1
+  static let quiet = 0.9
+  /// The same, once the words so far are a whole sentence.
+  static let quietAfterSentence = 0.5
+  /// Quiet for this long may be the end: time to make out the words.
+  static let pause = 0.25
   static let patience = 8.0
 
   private var start: TimeInterval?
@@ -92,6 +98,10 @@ public struct SpeechEnd: Sendable {
   private var lastVoice: TimeInterval = 0
   /// The room's own noise: what it hears first, down at once, up slowly, so the gaps between words keep it low.
   private var floor: Float?
+  /// The words so far are a whole sentence.
+  public var isWhole = false
+  /// The user has said something, and is quiet now.
+  public var isPausing: Bool { spoken >= 0.15 && last - lastVoice >= Self.pause }
 
   public init() {}
 
@@ -113,7 +123,7 @@ public struct SpeechEnd: Sendable {
       spoken += step
       lastVoice = time
     }
-    if spoken >= 0.15 { return time - lastVoice >= Self.quiet ? .ended : nil }
+    if spoken >= 0.15 { return time - lastVoice >= (isWhole ? Self.quietAfterSentence : Self.quiet) ? .ended : nil }
     return time - start >= Self.patience ? .silence : nil
   }
 }

@@ -3,7 +3,7 @@ import Testing
 @testable import GlanceCore
 
 @Test func commandsAndEventsRoundTripAsLines() {
-  for command in [HelperWire.Command.usageStart, .usageStop, .usageScan,
+  for command in [HelperWire.Command.usageStart, .usageStop, .usageScan, .memoryStart, .memoryStop,
                   .journalCollect(id: 7, json: #"{"days":["2026-10-12"],"note":"two words"}"#)] {
     #expect(HelperWire.command(from: HelperWire.line(command)) == command)
   }
